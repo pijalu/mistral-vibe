@@ -20,6 +20,7 @@ from vibe.app_server._goal_engine import (
 from vibe.app_server._goal_state import create_goal
 from vibe.app_server._goal_store import GoalAccounting, GoalTurn
 from vibe.app_server.models import (
+    GoalBudget,
     GoalStatus,
     GoalStatusReason,
     PublicGoal,
@@ -185,7 +186,63 @@ def test_the_continuation_message_reports_the_cost_budget() -> None:
     message = continuation_message(goal)
 
     # Assert
-    assert "about $0.00 of the $2.00 cost budget spent" in message
+    assert "cost $0.00/$2.00" in message
+
+
+def test_each_charged_turn_counts_toward_turns_used() -> None:
+    # Prepare
+    goal, accounting = _goal(), GoalAccounting()
+
+    # Do
+    charged, accounting = _run_turn(goal, accounting, _end("t-1"))
+    assert charged is not None
+    charged, accounting = _run_turn(
+        charged, accounting, _end("t-2", origin=TurnOrigin.USER)
+    )
+
+    # Assert
+    assert charged is not None
+    assert charged.turns_used == 2
+
+
+def test_reaching_the_turn_budget_at_turn_end_stops_the_goal() -> None:
+    # Prepare
+    goal = _goal().model_copy(update={"turn_budget": 1})
+
+    # Do
+    charged, _accounting = _run_turn(goal, GoalAccounting(), _end())
+
+    # Assert
+    assert charged is not None
+    assert charged.turns_used == 1
+    assert charged.status is GoalStatus.BUDGET_LIMITED
+    assert charged.reached_budget is GoalBudget.TURN
+
+
+def test_reaching_the_wall_clock_budget_mid_turn_stops_the_goal() -> None:
+    # Prepare
+    goal = _goal().model_copy(update={"wall_clock_budget_ms": 1_500})
+    accounting = bind_turn(
+        goal, GoalAccounting(), turn_id="t-1", origin=TurnOrigin.CONTINUATION
+    )
+
+    # Do
+    early = observe_usage(
+        goal, accounting, turn_id="t-1", turn_tokens=100, turn_time_ms=1_000
+    )
+    late = observe_usage(
+        early.goal, early.accounting, turn_id="t-1", turn_tokens=100, turn_time_ms=2_000
+    )
+    ended = end_turn(late.goal, late.accounting, _end(), now_ms=1)
+
+    # Assert
+    assert early.goal is not None
+    assert early.goal.status is GoalStatus.ACTIVE
+    assert late.goal is not None
+    assert late.goal.status is GoalStatus.BUDGET_LIMITED
+    assert late.goal.reached_budget is GoalBudget.WALL_CLOCK
+    assert ended.goal is not None
+    assert ended.goal.status is GoalStatus.BUDGET_LIMITED
 
 
 def test_no_progress_for_three_continuations_blocks_the_goal() -> None:
@@ -331,7 +388,7 @@ def test_the_continuation_message_escapes_the_objective() -> None:
     # Assert
     assert "Ship &lt;it&gt; &amp; test" in message
     assert "<it>" not in message
-    assert "1000 remaining" in message
+    assert "remaining 1000" in message
 
 
 def test_goal_tools_and_refused_calls_are_not_progress() -> None:
@@ -382,6 +439,7 @@ def test_turns_a_closed_session_left_running_are_charged_once_and_dropped() -> N
     assert settled is not None
     assert settled.tokens_used == 500
     assert settled.time_used_seconds == 3
+    assert settled.turns_used == 1
     assert settled_accounting.turns == {}
     assert again == (settled, settled_accounting)
     replayed = end_turn(settled, settled_accounting, _end(), now_ms=1)

@@ -1124,6 +1124,8 @@ type GoalNoticeEvent = Literal[
     "paused",
     "resumed",
     "cleared",
+    # A queued goal the queue started, not a user's /goal set.
+    "promoted",
     # An automatic turn working on the goal.
     "continued",
     # The goal stopped on its own, or the user interrupted it.
@@ -1409,6 +1411,10 @@ class PublicSession(ProtocolModel):
     goal: PublicGoal | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The queued upcoming goals, whole on every read and pushed as one
+    # `/goalQueue` replace op on change (ADR 0027). The additive default keeps
+    # old clients and old servers working (ADR 0014).
+    goal_queue: list[UpcomingGoal] = Field(default_factory=list)
     # None while unstamped. A listing stamps an unstamped session whose folder is
     # a local project's.
     project: PublicSessionProject | None = None
@@ -1662,6 +1668,8 @@ class GoalBudget(StrEnum):
 
     TOKEN = auto()
     COST = auto()
+    TURN = auto()
+    WALL_CLOCK = auto()
 
 
 class GoalStatusReason(StrEnum):
@@ -1674,6 +1682,84 @@ class GoalStatusReason(StrEnum):
     NO_PROGRESS = auto()
     TOOL_FAILURES = auto()
     TURN_FAILED = auto()
+    STALLED = auto()
+    VERIFY_FAILED = auto()
+
+
+class DoneGateMode(StrEnum):
+    """How strictly model-initiated goal completion is checked."""
+
+    VERIFY = "verify"
+    EVIDENCE = "evidence"
+    OFF = "off"
+
+
+class GoalTodoItem(ProtocolModel):
+    """A single managed task within a goal's todo list."""
+
+    id: str
+    title: str
+    status: Literal["pending", "in_progress", "done"] = "pending"
+
+
+class MutationConfirmation(ProtocolModel):
+    """A user authorization recorded for one dangerous goal mutation."""
+
+    operation: str
+    goal_id: str
+    authorized_by: Literal["user"] = "user"
+    timestamp_ms: int
+    detail: str | None = None
+
+
+class VerifyEvidence(ProtocolModel):
+    """The record of a verify-command run at goal completion."""
+
+    command: str
+    output: str
+    duration_ms: int
+    timeout_ms: int
+    passed: bool
+    timed_out: bool = False
+
+
+class VerifyFailure(ProtocolModel):
+    """One rejected machine verification."""
+
+    kind: Literal["command", "judge"]
+    detail: str
+    streak: int
+    escalated: bool = False
+    timed_out: bool = False
+    timeout_ms: int = 0
+    duration_ms: int = 0
+
+
+class UpcomingGoal(ProtocolModel):
+    """A queued goal waiting to become active."""
+
+    id: str
+    name: str | None = None
+    objective: str
+    completion_criterion: str | None = None
+    verify_command: str | None = None
+    verify_timeout_ms: int | None = None
+    fresh_context: bool = False
+    handover: str | None = None
+    token_budget: int | None = None
+    cost_budget_usd: float | None = None
+    verify_disabled: bool = False
+    pause_after_complete: bool = False
+    kind: str = ""
+    # Hard ceilings and charged counters, preserved through queue operations
+    # (ADR 0027); running-turn accounting stays controller-side.
+    turn_budget: int | None = None
+    wall_clock_budget_ms: int | None = None
+    tokens_used: int = 0
+    time_used_seconds: int = 0
+    turns_used: int = 0
+    created_at_ms: int
+    updated_at_ms: int
 
 
 class PublicGoal(ProtocolModel):
@@ -1702,3 +1788,51 @@ class PublicGoal(ProtocolModel):
     reached_budget: GoalBudget | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Friendly alias, e.g. "happy.fox". Auto-generated when empty.
+    name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Goal classification: "" (standard) or "unblock" (framework investigation).
+    kind: str = ""
+    # Recorded done-condition that gates model-initiated completion.
+    completion_criterion: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Machine-checkable done-condition executed at completion (exit 0 = pass).
+    verify_command: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Per-goal outer wrapper bound for the verify command (nil = configured default).
+    verify_timeout_ms: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # User explicitly disabled verification for this goal.
+    verify_disabled: bool = False
+    # Evidence from the last verify-command run (stored on completion).
+    last_verify: VerifyEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Run continuation turns on a clean context (objective + handover only).
+    fresh_context: bool = False
+    # One-shot: when this goal completes, the queued successor promotes PAUSED.
+    pause_after_complete: bool = False
+    # Continuity note from a predecessor goal (untrusted data).
+    handover: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Goal-linked todo list (blank at goal start, contained by the goal).
+    todos: list[GoalTodoItem] = Field(default_factory=list)
+    # Continuation turns used by this goal.
+    turns_used: int = 0
+    # What a blocked goal needs in order to resume (model-provided).
+    terminal_expectation: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Recent user authorizations for dangerous mutations (newest last, capped).
+    confirmations: list[MutationConfirmation] = Field(default_factory=list)
+    # Hard turn ceiling (nil = unlimited).
+    turn_budget: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Hard wall-clock ceiling in milliseconds (nil = unlimited).
+    wall_clock_budget_ms: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Empty for normal goals; "orchestrator" for ephemeral orchestrator goals.
+    managed_by: str = ""

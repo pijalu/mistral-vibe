@@ -251,6 +251,12 @@ output_limit_retries = 6          # Answers cut off at the output limit that a t
 agent_max_output_tokens = 0       # Output cap sent as max_tokens on every agent and subagent request, on any provider, held to the model's max output and to the window's room above the compaction threshold; 0 sends one only where the provider requires one (the model's max_output_tokens)
 compaction_max_output_tokens = 0  # Output cap sent as max_tokens on every compaction request, on any provider, held the same way; 0 sends one only where the provider requires one
 # max_goal_token_budget = 2000000 # Optional, > 0: highest token budget a /goal may set, and the budget of a goal set without one; unset allows any budget and a goal without one
+# Goal behavior. All optional; defaults shown.
+# [goals]
+# autonomy = "ask"         # off | ask | auto: the model's autonomy with goal tooling. "ask" (the default) prompts you when the model starts goal work (create, resume, promote, queue); "auto" allows it; "off" denies it. Dangerous mutations (cancel, replace, verify/criterion edits) prompt in every mode; smart/auto-approve answer through the existing approval gate.
+# hints = "default"        # off | default | strong: how strongly the model is prompted to use goals. "strong" adds a goal-work paragraph to the system prompt; "off" strips the usage urging from the goal tool descriptions.
+# done_gate = "evidence"   # verify | evidence | off: how strictly model completion is checked. "evidence" (the default) requires a reason citing evidence; "verify" adds a challenge round-trip plus the recorded verify command; "off" closes immediately.
+# default_turn_budget = 50 # Implicit hard turn ceiling for new goals; -1 or 0 leaves them unlimited. Explicit per-goal budgets win.
 # approval_timeout_seconds = 300  # Optional, >= 0: seconds an unanswered tool approval prompt waits before auto-denying (env VIBE_APPROVAL_TIMEOUT_SECONDS); unset uses the mode default (300s in smart-approve, disabled in ask/accept-edits); 0 disables in every mode; any positive value applies in every mode; after 3 consecutive timeouts, subsequent prompts auto-deny immediately until you respond or send a message
 
 # Git commit behavior

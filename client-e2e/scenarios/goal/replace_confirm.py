@@ -1,4 +1,4 @@
-"""Replacing an unfinished goal asks first: Cancel keeps it, Replace sends `replace`."""
+"""Replacing an unfinished goal via /goal:replace asks first: Cancel keeps it, Replace sends `replace`."""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ on_request = {"goal/set": [goal_updated(_NEW)]}
 _DOWN = "\x1b[B"
 
 timeline: Timeline = [
-    "/goal Write the docs\r",
+    "/goal:replace Write the docs\r",
     _DOWN,
     "\r",
-    "/goal Write the docs\r",
+    "/goal:replace Write the docs\r",
     ESCAPE,
-    "/goal Write the docs\r",
+    "/goal:replace Write the docs\r",
     "\r",
     take_snapshot(),
 ]
 
-screen_contains = ("▶ goal 0s",)
+screen_contains = ("▶ goal · starting",)

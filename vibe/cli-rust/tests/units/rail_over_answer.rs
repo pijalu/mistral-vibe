@@ -177,15 +177,14 @@ fn a_paste_leaving_the_rail_over_a_question_types_its_answer() {
 }
 
 #[test]
-fn a_paste_over_the_letters_of_an_open_window_skips_the_hidden_composer() {
+fn a_paste_over_the_goal_list_skips_the_hidden_composer() {
     let mut app = with_items(false);
     rail::open(&mut app, &stub(), Item::Goal);
-    rail::enter(&mut app);
-    assert_eq!(app.focus(), Focus::Rail);
+    assert_eq!(app.focus(), Focus::Goal);
 
     vibe_rs::event_loop::route_paste(&mut app, &stub(), "pasted".into());
 
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert_eq!(app.focus(), Focus::Goal);
     assert_eq!(app.chat_input.full_text(), "");
 }
 

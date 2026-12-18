@@ -1,4 +1,4 @@
-//! Keys of the tasks, PR, goal or plan window, its text scroll, and closing whichever window is open.
+//! Keys of the tasks, PR or plan window, its text scroll, and closing whichever window is open.
 
 use std::sync::Arc;
 
@@ -30,8 +30,10 @@ pub fn switch(app: &mut App, client: &Arc<Client>, right: bool) {
     if items.is_empty() {
         return;
     }
+    // The goal list is the goal item's surface, so a switch walks on from it.
+    let current = open_item(app).or_else(|| app.goal.panel.is_some().then_some(Item::Goal));
     // A window whose item the rail had no room for steps onto the painted ends.
-    let next = match open_item(app).and_then(|item| items.iter().position(|i| *i == item)) {
+    let next = match current.and_then(|item| items.iter().position(|i| *i == item)) {
         Some(current) if right => (current + 1) % items.len(),
         Some(current) => (current + items.len() - 1) % items.len(),
         None if right => 0,
@@ -40,13 +42,13 @@ pub fn switch(app: &mut App, client: &Arc<Client>, right: bool) {
     open_recorded(app, client, items[next], "navigation");
 }
 
-/// Open the goal or plan window at `scroll`.
+/// Open the plan window at `scroll`.
 pub(super) fn show_text(app: &mut App, item: Item, scroll: Scroll) {
     app.rail.window = Some(item);
     app.rail.scroll = scroll;
 }
 
-/// Keys of the open tasks, PR, goal, plan or search window; an Esc the window leaves closes it back to the rail.
+/// Keys of the open tasks, PR, plan or search window; an Esc the window leaves closes it back to the rail.
 pub fn handle_window_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
     if window(app) == Some(Item::Tasks) && crate::tasks_panel::handle_key(app, client, key) {
         return;
@@ -60,13 +62,12 @@ pub fn handle_window_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) {
     }
     match window(app) {
         Some(Item::Prs) => crate::artifacts_modal::handle_key(app, key),
-        Some(Item::Goal | Item::Plan) if key.modifiers.is_empty() && scroll_key(app, key.code) => {}
-        Some(Item::Goal) => crate::goal::window_key(app, client, &key),
+        Some(Item::Plan) if key.modifiers.is_empty() && scroll_key(app, key.code) => {}
         _ => {}
     }
 }
 
-/// ↑↓/jk scroll the goal or plan text one row, clamped to what the last frame could show.
+/// ↑↓/jk scroll the plan text one row, clamped to what the last frame could show.
 fn scroll_key(app: &mut App, code: KeyCode) -> bool {
     let down = match code {
         KeyCode::Up | KeyCode::Char('k') => false,
@@ -77,7 +78,7 @@ fn scroll_key(app: &mut App, code: KeyCode) -> bool {
     true
 }
 
-/// Move the goal, plan or output text by `rows`, dropping a selection over it; reaching the end follows new output again.
+/// Move the plan or output text by `rows`, dropping a selection over it; reaching the end follows new output again.
 pub fn scroll(app: &mut App, down: bool, rows: usize) {
     let rail = &mut app.rail;
     // The in-progress todo's row and the last page's are known once a frame placed them.
@@ -116,7 +117,7 @@ fn moved(app: &mut App) {
     }
 }
 
-/// Put the goal, plan or output text's first row at `top`, as a scrollbar drag does; the last row follows new output again.
+/// Put the plan or output text's first row at `top`, as a scrollbar drag does; the last row follows new output again.
 pub fn scroll_to(app: &mut App, top: usize) {
     let before = app.rail.scroll_top;
     app.rail.scroll = match top >= app.rail.scroll_max {
@@ -138,28 +139,18 @@ fn close_text(app: &mut App) {
     crate::selection::clear_region(app, crate::selection::RegionId::RailWindow);
 }
 
-/// Whether [`close_window`] closes something: the goal window's panel, or the window the keyboard is on other than a child view.
+/// Whether [`close_window`] closes something: the window the keyboard is on, other than a child view.
 pub fn closes_window(app: &App) -> bool {
     let on_window = app.focus().is_rail_surface();
-    goal_panel_open(app)
-        || open_item(app)
-            .filter(|_| on_window)
-            .is_some_and(|item| closes(app, item))
-}
-
-fn goal_panel_open(app: &App) -> bool {
-    app.focus() == Focus::Goal && window(app) == Some(Item::Goal)
+    open_item(app)
+        .filter(|_| on_window)
+        .is_some_and(|item| closes(app, item))
 }
 
 /// Close the window the keyboard is on, so Ctrl+C never clears a draft it hides; false when none is.
 pub fn close_window(app: &mut App) -> bool {
     if !closes_window(app) {
         return false;
-    }
-    // The goal window's edit or clear panel goes first, back to the window.
-    if goal_panel_open(app) {
-        app.goal.panel = None;
-        return true;
     }
     open_item(app).is_some_and(|item| close(app, item))
 }
@@ -172,8 +163,10 @@ pub(super) fn close(app: &mut App, item: Item) -> bool {
     }
     match item {
         Item::Loops => crate::loops::close(app),
-        Item::Tasks | Item::Prs | Item::Goal | Item::Plan | Item::Search => close_text(app),
+        Item::Tasks | Item::Prs | Item::Plan | Item::Search => close_text(app),
         Item::Agents => crate::subagents::leave_list(app),
+        // The goal chip opens the list panel, which its own Esc closes.
+        Item::Goal => return false,
     }
     true
 }
@@ -209,6 +202,12 @@ pub fn leave_box(app: &mut App, client: &Arc<Client>) -> bool {
         // The loop list is the loops chip's window: the chip or the rail takes over from it.
         Focus::Loops if super::loop_list(app) => return true,
         Focus::Loops if app.loops.form.is_none() => crate::loops::close(app),
+        // A read-only goal panel closes like a picker; a form or confirm in progress keeps the box.
+        Focus::Goal => {
+            if !crate::goal::close_panel(app) {
+                return false;
+            }
+        }
         focus => match picker_close(focus) {
             Some(close) => close(app, client),
             None => return false,

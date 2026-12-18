@@ -46,7 +46,13 @@ pub fn adopt(app: &mut App, client: &Arc<Client>, state: &PublicSessionState, mo
     crate::worktree::track_state(app, state);
     if mode != Adopt::Handoff {
         // Only a new session attaches: a resync or a rewind must not show a dismissed resume prompt again.
-        crate::goal::adopt(app, state.session.goal.clone(), mode == Adopt::Replace);
+        // A fresh attach re-pulls the queue the goal left behind, so the goal
+        // list pane is populated after a restart.
+        if mode == Adopt::Replace {
+            crate::goal::refresh::adopt_attached(app, client, state.session.goal.clone());
+        } else {
+            crate::goal::adopt(app, state.session.goal.clone(), false);
+        }
         let turns = state.turns.as_deref();
         crate::goal::sync_running_turn(app, &state.session.id, turns);
     }

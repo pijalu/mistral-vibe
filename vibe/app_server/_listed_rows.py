@@ -17,6 +17,7 @@ class ListedRow:
     metadata_signature: FileSignature
     loops_signature: FileSignature
     goal_signature: FileSignature
+    queue_signature: FileSignature
     public: PublicSession
 
 

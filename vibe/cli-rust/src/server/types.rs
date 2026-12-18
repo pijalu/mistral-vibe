@@ -134,6 +134,14 @@ pub mod method {
     /// Create, replace, edit, pause or resume the session's goal.
     pub const GOAL_SET: &str = "goal/set";
     pub const GOAL_CLEAR: &str = "goal/clear";
+    pub const GOAL_QUEUE_LIST: &str = "goal/queue/list";
+    pub const GOAL_QUEUE_APPEND: &str = "goal/queue/append";
+    pub const GOAL_QUEUE_REMOVE: &str = "goal/queue/remove";
+    pub const GOAL_QUEUE_REORDER: &str = "goal/queue/reorder";
+    pub const GOAL_QUEUE_CLEAR: &str = "goal/queue/clear";
+    /// Edit a queued goal's objective, name, budgets or handover.
+    pub const GOAL_QUEUE_UPDATE: &str = "goal/queue/update";
+    pub const GOAL_VERIFY: &str = "goal/verify";
     pub const BACKGROUND_PROCESS_STOP: &str = "session/backgroundProcess/stop";
     pub const BACKGROUND_PROCESS_OUTPUT: &str = "session/backgroundProcess/output";
     pub const IDENTITY_READ: &str = "identity/read";

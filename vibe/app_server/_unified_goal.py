@@ -23,6 +23,7 @@ from vibe.app_server._goal_engine import (
     TurnEnd,
     TurnOrigin,
     TurnOutcome,
+    apply_stall_check,
     bind_turn,
     end_turn,
     observe_usage,
@@ -39,12 +40,14 @@ from vibe.app_server._goal_notices import (
     with_block_cause,
     with_turn_failure,
 )
+from vibe.app_server._goal_queue import QUEUE_FILENAME, GoalQueueStore
 from vibe.app_server._goal_store import (
     GOAL_FILENAME,
     GoalAccounting,
     GoalStoreError,
     UnifiedGoalStore,
 )
+from vibe.app_server._goal_verify import VerifyCommandExecutor
 from vibe.app_server._session_backend_port import SessionBackendError
 from vibe.app_server._session_projection import (
     APPROVAL_CANCEL_TURN_REASON,
@@ -52,6 +55,7 @@ from vibe.app_server._session_projection import (
 )
 from vibe.app_server._time import now_ms
 from vibe.app_server.models import (
+    DoneGateMode,
     GoalStatus,
     GoalStatusReason,
     JsonPatchOperation,
@@ -63,8 +67,10 @@ from vibe.app_server.models import (
     PublicTurn,
     PublicTurnStatus,
     TokenUsage,
+    UpcomingGoal,
 )
 from vibe.app_server.protocol import ProtocolErrorCode
+from vibe.core.config.models import GoalsConfig
 from vibe.observability.logging import logger
 
 __all__ = [
@@ -106,6 +112,10 @@ class GoalSessionHooks(Protocol):
 
     def publish_goal_patch(self, patch: tuple[JsonPatchOperation, ...]) -> None: ...
 
+    def publish_goal_queue_patch(
+        self, patch: tuple[JsonPatchOperation, ...]
+    ) -> None: ...
+
     def publish_notice(self, message: str) -> None: ...
 
     async def tell_model(self, note: str) -> None:
@@ -136,12 +146,14 @@ class UnifiedGoalHost(GoalHost):
         max_token_budget: Callable[[], int | None],
         cost_budget_available: Callable[[], bool],
         changed: Callable[[GoalChange], None],
+        record_event: Callable[[str, dict[str, Any]], None],
     ) -> None:
         self._require_session = require_session
         self._available = available
         self._max_token_budget = max_token_budget
         self._cost_budget_available = cost_budget_available
         self._changed = changed
+        self._record_event = record_event
 
     def require_session(self, session_id: str) -> None:
         self._require_session(session_id)
@@ -158,6 +170,9 @@ class UnifiedGoalHost(GoalHost):
     def goal_changed(self, change: GoalChange) -> None:
         self._changed(change)
 
+    def record_goal_event(self, name: str, properties: dict[str, Any]) -> None:
+        self._record_event(name, properties)
+
 
 class UnifiedSessionGoal:
     """One root session's goal: store, controller, and life cycle."""
@@ -172,8 +187,10 @@ class UnifiedSessionGoal:
         max_token_budget: Callable[[], int | None],
         cost_budget_available: Callable[[], bool],
         persistent: Callable[[], bool],
+        goals_config: Callable[[], GoalsConfig] | None = None,
     ) -> None:
         self._hooks = hooks
+        self._goals_config = goals_config or (lambda: GoalsConfig())
         # User actions the model has not been told about yet.
         self._pending_notes: list[str] = []
         self._notes_lock = asyncio.Lock()
@@ -206,6 +223,19 @@ class UnifiedSessionGoal:
         # The goal clients last received, to skip unchanged patches.
         self._published: PublicGoal | None = None
         self.store = UnifiedGoalStore(goal_path(session_dir), persistent=persistent)
+        # The queue pushes every change whole (ADR 0027), so clients never
+        # hold a stale count between their own fetches.
+        self.queue = GoalQueueStore(
+            session_dir / QUEUE_FILENAME,
+            persistent=persistent,
+            on_change=self._queue_changed,
+        )
+        config = self._goals_config()
+        done_gate_map: dict[str, DoneGateMode] = {
+            "off": DoneGateMode.OFF,
+            "verify": DoneGateMode.VERIFY,
+            "evidence": DoneGateMode.EVIDENCE,
+        }
         self.controller = GoalController(
             UnifiedGoalHost(
                 require_session=require_session,
@@ -213,9 +243,22 @@ class UnifiedSessionGoal:
                 max_token_budget=max_token_budget,
                 cost_budget_available=cost_budget_available,
                 changed=self._changed,
+                record_event=self._hooks.record_goal_event,
             ),
             self.store,
+            done_gate=done_gate_map.get(config.done_gate, DoneGateMode.OFF),
+            verify_executor=VerifyCommandExecutor(
+                default_timeout_ms=config.verify_timeout_seconds * 1000
+            ),
+            verify_commands_enabled=config.verify_commands,
+            max_verify_failures=config.max_verify_failures,
+            queue=self.queue,
+            auto_unblock_enabled=config.auto_unblock,
+            default_turn_budget=config.default_turn_budget,
         )
+
+    def _queue_changed(self, goals: list[UpcomingGoal]) -> None:
+        self._hooks.publish_goal_queue_patch(goal_queue_patch(goals))
 
     @property
     def goal(self) -> PublicGoal | None:
@@ -356,9 +399,13 @@ class UnifiedSessionGoal:
         # A stop waits for the end of its turn so its notice has the final
         # counts. Notices queued after it wait too, or a new goal would show
         # before the goal it replaced had finished.
-        if change.source == "model" and change.action == "set" and change.goal:
+        if (
+            change.source == "model"
+            and change.action in {"set", "promoted"}
+            and change.goal
+        ):
             self._model_created = change.goal.goal_id
-        if change.source == "user" or change.action == "set":
+        if change.source == "user" or change.action in {"set", "promoted"}:
             notice = change_notice(change.action, change.previous, change.goal)
             if notice is not None:
                 if change.source == "model":
@@ -521,6 +568,50 @@ class UnifiedSessionGoal:
         )
         await self._report_stop(end)
         await self.flush_notices()
+
+    async def apply_stall_watchdog(
+        self, *, git_status: str, stall_turns: int
+    ) -> str | None:
+        """Apply the stall watchdog after a continuation turn ends.
+
+        Returns the challenge text to inject into the next continuation
+        message, or None when no challenge is due. When the watchdog
+        auto-blocks, the goal status is updated to BLOCKED with reason
+        STALLED and None is returned.
+        """
+        if stall_turns <= 0:
+            return None
+        challenge: list[str | None] = []
+        events: list[tuple[str, dict[str, Any]]] = []
+
+        def step(goal: PublicGoal | None, accounting: GoalAccounting) -> GoalEffects:
+            if goal is None or goal.status is not GoalStatus.ACTIVE:
+                return GoalEffects(goal, accounting)
+            updated_goal, updated_accounting, text = apply_stall_check(
+                goal, accounting, git_status=git_status, stall_turns=stall_turns
+            )
+            challenge.append(text)
+            if text is not None:
+                # A stall challenge was issued; count it (1st, 2nd, ...).
+                events.append((
+                    "vibe.goal_stall_detected",
+                    {"challenge": updated_accounting.stall_challenge_count},
+                ))
+            elif (
+                updated_goal.status is GoalStatus.BLOCKED
+                and updated_goal.status_reason is GoalStatusReason.STALLED
+            ):
+                events.append((
+                    "vibe.goal_auto_blocked",
+                    {"reason": GoalStatusReason.STALLED.value},
+                ))
+            return GoalEffects(updated_goal, updated_accounting)
+
+        await self._apply(step)
+        for name, properties in events:
+            self._hooks.record_goal_event(name, properties)
+        await self.flush_notices()
+        return challenge[0] if challenge else None
 
     async def block(self, goal_id: str, cause: str) -> bool:
         """Block the active goal ``goal_id`` that cannot go on; whether it was.
@@ -865,6 +956,17 @@ def goal_patch(goal: PublicGoal | None) -> tuple[JsonPatchOperation, ...]:
     return (
         JsonPatchOperation(
             op="add", path="/goal", value=goal.model_dump(mode="json", by_alias=True)
+        ),
+    )
+
+
+def goal_queue_patch(goals: list[UpcomingGoal]) -> tuple[JsonPatchOperation, ...]:
+    """The patch carrying the queue whole, as clients follow it (ADR 0027)."""
+    return (
+        JsonPatchOperation(
+            op="replace",
+            path="/goalQueue",
+            value=[queued.model_dump(mode="json", by_alias=True) for queued in goals],
         ),
     )
 

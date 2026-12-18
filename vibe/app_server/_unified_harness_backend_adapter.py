@@ -292,8 +292,10 @@ from vibe.app_server._goal_cost import GoalSpend, GoalSpendMeter, ModelRates
 from vibe.app_server._goal_engine import (
     TurnEnd,
     TurnOrigin,
+    build_fresh_context_message,
     continuation_message,
     count_tools,
+    should_use_fresh_context,
 )
 from vibe.app_server._goal_notice_store import (
     GOAL_NOTICES_FILENAME,
@@ -303,6 +305,7 @@ from vibe.app_server._goal_notice_store import (
     with_goal_notices,
 )
 from vibe.app_server._goal_notices import GOAL_CONTINUATION_ID_PREFIX, GoalNotice
+from vibe.app_server._goal_queue import QUEUE_FILENAME, read_stored_queue
 from vibe.app_server._goal_state import GoalError
 from vibe.app_server._goal_store import read_stored_goal
 from vibe.app_server._harness_errors import (
@@ -965,6 +968,7 @@ from vibe.app_server.models import (
     TextContentBlock,
     TokenUsage as VibeTokenUsage,
     TurnErrorCode,
+    UpcomingGoal,
     UserInputCallbackDetail,
     UserInputCallbackOutput,
     WorktreeEffectDetail,
@@ -2491,6 +2495,32 @@ def _image_input(derivation: UnifiedRuntimeDerivation) -> bool:
 
 def _log_completion_warning(warning: CompletionWarning) -> None:
     logger.warning("Completion settings: %s (%s)", warning.message, warning.code)
+
+
+_GIT_STATUS_TIMEOUT_SECONDS = 5.0
+
+
+async def _fetch_git_status(cwd: str) -> str:
+    """Fetch ``git status --porcelain`` output for the stall watchdog.
+
+    Returns an empty string on any failure (not a git repo, timeout, etc.)
+    so the watchdog treats it as "no signal" rather than crashing.
+    """
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git",
+            "status",
+            "--porcelain",
+            cwd=cwd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        stdout, _ = await asyncio.wait_for(
+            proc.communicate(), timeout=_GIT_STATUS_TIMEOUT_SECONDS
+        )
+        return stdout.decode("utf-8", errors="replace").strip()
+    except (TimeoutError, OSError, ValueError):
+        return ""
 
 
 # How often the catalogue looks again for the sessions that subscribe to PRs.
@@ -6157,6 +6187,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     pins=pins,
                     scheduled_loops=scheduled_loops,
                     goal=goal,
+                    goal_queue=await asyncio.to_thread(
+                        read_stored_queue, session_dir / QUEUE_FILENAME
+                    ),
                     goal_notices=goal_notices,
                     host_effects=await _stored_host_effects(host, session_dir),
                     mcp_apps=None,
@@ -6213,6 +6246,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             if adapter is not None and not adapter._closed
             else None
         )
+        goal_queue = (
+            adapter._goal.queue.read()
+            if adapter is not None and not adapter._closed
+            else []
+        )
         live = adapter if adapter is not None and not adapter._closed else None
         _refuse_a_position_cursor(params)
         storage_root = (await self._read_context(SessionOptions())).storage_root
@@ -6254,6 +6292,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 workspace_roots=workspace_roots,
                 scheduled_loops=scheduled_loops,
                 goal=goal,
+                goal_queue=goal_queue,
                 goal_notices=goal_notices,
                 host_effects=host_effects,
                 mcp_apps=mcp_apps,
@@ -7523,6 +7562,11 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     goal_path(
                         unified_session_dir(prepared.context.storage_root, session_id)
                     ),
+                ),
+                goal_queue=await asyncio.to_thread(
+                    read_stored_queue,
+                    unified_session_dir(prepared.context.storage_root, session_id)
+                    / QUEUE_FILENAME,
                 ),
                 goal_notices=await asyncio.to_thread(
                     read_stored_goal_notices,
@@ -12894,9 +12938,19 @@ class _UnifiedScheduledLoopsAdapter(_UnifiedSessionPersistence):
             if current is None:
                 return
             message_id = f"{GOAL_CONTINUATION_ID_PREFIX}{uuid4()}"
+            # Fresh-context goals get a clean-slate message; others get the
+            # standard continuation. Prepend any stall watchdog challenge,
+            # then clear it so it is delivered exactly once.
+            if should_use_fresh_context(current):
+                continuation_text = build_fresh_context_message(current)
+            else:
+                continuation_text = continuation_message(current)
+            if self._stall_challenge is not None:
+                continuation_text = f"{self._stall_challenge}\n\n{continuation_text}"
+                self._stall_challenge = None
             params = TurnStartParams(
                 session_id=self.session_id,
-                message=[TextContentBlock(text=continuation_message(current))],
+                message=[TextContentBlock(text=continuation_text)],
                 # Model-visible, never a user bubble.
                 injected=True,
                 # The anchor a rewind to the turn's notice cuts at.
@@ -13500,6 +13554,21 @@ def _raise_turn_took_over() -> Never:
         "A turn started before the configuration was applied; it applies when"
         " the turn ends.",
     )
+
+
+# Goal life-cycle events with a typed sender on ``TelemetryClient``. Each
+# event's properties keys match its sender's keyword parameters exactly, so
+# the payload splats into the typed call; any other event sends generically.
+_GOAL_TYPED_SENDERS: dict[str, Callable[..., None]] = {
+    "vibe.goal_challenged": TelemetryClient.send_goal_challenged,
+    "vibe.goal_verify_passed": TelemetryClient.send_goal_verify_passed,
+    "vibe.goal_verify_failed": TelemetryClient.send_goal_verify_failed,
+    "vibe.goal_judge_error": TelemetryClient.send_goal_judge_error,
+    "vibe.goal_stall_detected": TelemetryClient.send_goal_stall_detected,
+    "vibe.goal_auto_blocked": TelemetryClient.send_goal_auto_blocked,
+    "vibe.goal_auto_unblock_spawned": TelemetryClient.send_goal_auto_unblock_spawned,
+    "vibe.goal_queue_promoted": TelemetryClient.send_goal_queue_promoted,
+}
 
 
 class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server session operations
@@ -14499,6 +14568,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # a turn can end in the same update a queued one starts, and is settled
         # after the newer turn is already the latest.
         self._interrupt_reasons: dict[str, str] = {}
+        # Stall watchdog challenge text, stored after a continuation turn
+        # detects no progress. Injected into the next continuation message.
+        self._stall_challenge: str | None = None
         self._model_calls = 0
         # Per-turn file snapshots answering rewind restores: the harness
         # runtime writes files itself, so the adapter records disk states at
@@ -14830,6 +14902,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             ),
             cost_budget_available=lambda: self._goal_rates(self.session_id).priced,
             persistent=self._persists_to_disk,
+            goals_config=lambda: self._context.config_orchestrator.config.goals,
         )
         self._goal_notices = GoalNoticeStore(
             self._session_dir() / GOAL_NOTICES_FILENAME,
@@ -14867,6 +14940,14 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
     def publish_goal_patch(self, patch: tuple[JsonPatchOperation, ...]) -> None:
         if self._translating_update:
             # The update being translated carries the goal as it ends up.
+            return
+        self._publish_session_metadata(
+            _SessionMetadataProjection(session_id=self.session_id, patch=patch)
+        )
+
+    def publish_goal_queue_patch(self, patch: tuple[JsonPatchOperation, ...]) -> None:
+        if self._translating_update:
+            # The update being translated carries the queue as it ends up.
             return
         self._publish_session_metadata(
             _SessionMetadataProjection(session_id=self.session_id, patch=patch)
@@ -14949,7 +15030,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
 
     def record_goal_event(self, name: str, properties: dict[str, Any]) -> None:
         try:
-            self._telemetry.send_telemetry_event(name, properties)
+            sender = _GOAL_TYPED_SENDERS.get(name)
+            if sender is not None:
+                # Properties keys match the typed sender's keyword parameters.
+                sender(self._telemetry, **properties)
+            else:
+                self._telemetry.send_telemetry_event(name, properties)
         except Exception:
             logger.warning("Failed to send goal telemetry", exc_info=True)
 
@@ -29505,6 +29591,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             workspace_roots=self._workspace_roots(),
             scheduled_loops=self._scheduled_loops.snapshot(),
             goal=self._goal.live_goal,
+            goal_queue=self._goal.queue.read(),
             goal_notices=self._goal_notices.notices,
             host_effects=self._host_effects.entries,
             mcp_apps=self._mcp_apps,
@@ -29688,6 +29775,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             workspace_roots=self._workspace_roots(),
             scheduled_loops=(),
             goal=None,
+            goal_queue=(),
             goal_notices=(),
             mcp_apps=None,
             plugin_owners=None,
@@ -29763,6 +29851,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             workspace_roots=self._workspace_roots(),
             scheduled_loops=self._scheduled_loops.snapshot(),
             goal=self._goal.live_goal,
+            goal_queue=self._goal.queue.read(),
             goal_notices=self._goal_notices.notices,
             host_effects=self._host_effects.entries,
             projected_history=projected_history,
@@ -30630,6 +30719,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             workspace_roots=self._workspace_roots(),
             scheduled_loops=(),
             goal=None,
+            goal_queue=(),
             goal_notices=(),
             projected_history=projected_history,
             mcp_apps=None,
@@ -30687,6 +30777,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             projections=self._history_projections,
             scheduled_loops=self._scheduled_loops.snapshot(),
             goal=self._goal.live_goal,
+            goal_queue=self._goal.queue.read(),
             goal_notices=self._goal_notices.notices,
             started_by_session_id=self.started_by_session_id,
         )
@@ -30833,16 +30924,20 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
 
     def _with_live_extras(self, state: PublicSessionState) -> PublicSession:
-        """``state``'s session with the goal and loops as they are now.
+        """``state``'s session with the goal, queue and loops as they are now.
 
         Every update translated under `_translating_goal_update` ends here: the
-        goal and loop events held meanwhile reach clients through it.
+        goal, queue and loop events held meanwhile reach clients through it.
         """
         loops = [
             project_scheduled_loop(loop) for loop in self._scheduled_loops.snapshot()
         ]
         return state.session.model_copy(
-            update={"goal": self._goal.live_goal, "loops": loops}
+            update={
+                "goal": self._goal.live_goal,
+                "goal_queue": self._goal.queue.read(),
+                "loops": loops,
+            }
         )
 
     async def _observe_goal_turn_changes(
@@ -31095,9 +31190,41 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     failed_tool_calls=failed,
                 )
             )
+            # Stall watchdog: after a continuation turn, check for lack of
+            # progress. The challenge text (if any) is stored for injection
+            # into the next continuation message.
+            if origin is TurnOrigin.CONTINUATION:
+                await self._apply_stall_watchdog(current)
         finally:
             self._goal_clock.forget(turn.id)
             self._interrupt_reasons.pop(turn.id, None)
+
+    async def _apply_stall_watchdog(self, current: PublicSessionState) -> None:
+        """Apply the stall watchdog after a continuation turn ends.
+
+        Fetches git status from the session's cwd, delegates to the goal's
+        ``apply_stall_watchdog``, and stores any challenge text for the next
+        continuation message. Errors are logged and swallowed — the watchdog
+        never breaks the turn lifecycle.
+        """
+        try:
+            stall_turns = self._context.config_orchestrator.config.goals.stall_turns
+            if stall_turns <= 0:
+                return
+            goal = self._goal.goal
+            if goal is None or goal.status is not GoalStatus.ACTIVE:
+                return
+            cwd = current.session.cwd
+            if cwd is None:
+                return
+            git_status = await _fetch_git_status(cwd)
+            challenge = await self._goal.apply_stall_watchdog(
+                git_status=git_status, stall_turns=stall_turns
+            )
+            if challenge is not None:
+                self._stall_challenge = challenge
+        except Exception:
+            logger.warning("Stall watchdog check failed", exc_info=True)
 
     def _record_interrupt_reason(self, turn_id: str, reason: str) -> None:
         """Keep why ``turn_id`` was interrupted until its end is settled.
@@ -31133,7 +31260,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         )
         return current
 
-    def _updated_state(
+    def _updated_state(  # noqa: PLR0913 - one read input per keyword, all keyword-only
         self,
         event: Mapping[str, object],
         history_limit: int,
@@ -31144,6 +31271,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         record_root_telemetry: bool = True,
         scheduled_loops: Sequence[ScheduledPrompt] = (),
         goal: PublicGoal | None = None,
+        goal_queue: Sequence[UpcomingGoal] = (),
         goal_notices: Sequence[PublicNoticeEntry] = (),
         started_by_session_id: str | None,
     ) -> tuple[PublicSessionState, int]:
@@ -31174,6 +31302,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             workspace_roots=self._workspace_roots(),
             scheduled_loops=scheduled_loops,
             goal=goal,
+            goal_queue=goal_queue,
             goal_notices=goal_notices,
             # A subagent names its connector routes in its own Runtime.
             mcp_apps=self._mcp_apps if record_root_telemetry else None,
@@ -34601,14 +34730,22 @@ def _project_listed_row(
     loops_signature = file_signature(loops_path)
     stored_goal_path = goal_path(session_dir)
     goal_signature = file_signature(stored_goal_path)
-    if (
-        prior is not None
-        and prior.metadata_signature == metadata_signature
-        and prior.loops_signature == loops_signature
-        and prior.goal_signature == goal_signature
-        and prior.item == item
-    ):
-        return prior
+    queue_path = session_dir / QUEUE_FILENAME
+    queue_signature = file_signature(queue_path)
+    if prior is not None and prior.item == item:
+        signatures = (
+            prior.metadata_signature,
+            prior.loops_signature,
+            prior.goal_signature,
+            prior.queue_signature,
+        )
+        if signatures == (
+            metadata_signature,
+            loops_signature,
+            goal_signature,
+            queue_signature,
+        ):
+            return prior
     public = public_session(
         item.session,
         item.cwd,
@@ -34616,6 +34753,7 @@ def _project_listed_row(
         metadata=read_session_metadata(session_dir),
         scheduled_loops=read_stored_loops(loops_path),
         goal=read_stored_goal(stored_goal_path),
+        goal_queue=read_stored_queue(queue_path),
         started_by_session_id=item.started_by_session_id,
         pins=SessionPins(
             model=item.active_model or None,
@@ -34628,6 +34766,7 @@ def _project_listed_row(
         metadata_signature=metadata_signature,
         loops_signature=loops_signature,
         goal_signature=goal_signature,
+        queue_signature=queue_signature,
         public=public,
     )
 

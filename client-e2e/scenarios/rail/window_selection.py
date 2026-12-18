@@ -1,4 +1,4 @@
-"""Dragging across the goal window's text selects and copies it, like the loading row."""
+"""Dragging across a rail window's text selects and copies it, like the loading row."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ __all__ = ["handshake"]
 
 env = {"SSH_TTY": "/dev/pts/0"}
 
-# The objective is row 37, inside the window's left border (1-based SGR coordinates).
+# The in-progress todo is row 37, inside the plan window's left border (1-based SGR coordinates).
 _DRAG = "\x1b[<0;3;37M\x1b[<32;22;37M\x1b[<0;22;37m"
 
-timeline: Timeline = [*SETUP, CTRL_X, "g", _DRAG, take_snapshot()]
+timeline: Timeline = [*SETUP, CTRL_X, "t", _DRAG, take_snapshot()]
 
-clipboard_contains = ("Make the parity",)
+clipboard_contains = ("Run the parity",)

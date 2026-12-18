@@ -734,7 +734,15 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
         if let Some(title) = crate::terminal_notifier::updated_title(&event.params) {
             app.terminal_notifier.set_default_title(title);
         }
-        crate::goal::track_patch(app, &event.params);
+        // A pushed queue replaces the cache whole, so a server-side mutation
+        // (a model queueing a goal, another client's edit) needs no fetch.
+        crate::goal::tracking::track_queue_patch(app, &event.params);
+        // A promotion moves the active goal's id: re-pull a queue the push left stale.
+        // Read the gate before tracking: the adopt itself prunes the cache.
+        let cached = crate::goal::refresh::cached(app);
+        if crate::goal::track_patch(app, &event.params) && cached {
+            crate::goal::request::queue_list(app, client, true);
+        }
         return true;
     }
     // The replaced session's dialogs close when the clear lands (`clear::confirmed`),
@@ -760,6 +768,10 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
                 if let Some(title) = &entry.detail.title {
                     app.terminal_notifier.set_default_title(title);
                 }
+            }
+            // A goal notice can mean the queue changed server-side: refresh a cached queue.
+            if entry.detail_kind() == Some("goal") {
+                crate::goal::refresh::on_notice(app, client);
             }
             if let Some(entry_id) = &entry.id {
                 crate::commands::shell::apply_started(app, client, entry_id);

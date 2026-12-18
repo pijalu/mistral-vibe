@@ -1459,6 +1459,19 @@ Status transitions:
   completed it ends, the server records the `completed` notice and clears the
   goal: `PublicSession.goal` is removed and `goal.json` deleted.
 
+### `PublicSession.goalQueue`
+
+`PublicSession.goalQueue` lists the session's queued upcoming goals
+(`UpcomingGoal` entries, in queue order; empty when none). `session/read` and
+`session/snapshot` carry it, and every queue mutation — a model tool queueing
+goals, a `goal/queue/*` request, a promotion — pushes it whole as one
+`{op: "replace", path: "/goalQueue", value: UpcomingGoal[]}` operation on
+`session/updated`, so every attached client applies the change directly
+(ADR 0027). Clients that predate the push keep working: they re-pull
+`goal/queue/list` on attach and on goal-affecting pushes, and servers that
+predate the field simply never send the op (ADR 0014). `goal/queue/list`
+remains the authoritative read.
+
 ### `goal/*` methods
 
 - **`goal/get`** `{sessionId}` returns `{goal: PublicGoal | null}`. It and the

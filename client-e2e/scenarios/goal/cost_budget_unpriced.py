@@ -8,8 +8,9 @@ from scenarios.goal._fixtures import model_prices, started_with
 
 handshake = {**started_with(goal()), **model_prices(False)}
 
-# Tab goes to the token budget, then back to the objective, past the cost budget.
-timeline: Timeline = ["/goal edit\r", "\t", "\t", " now", take_snapshot()]
+# Tab goes to the token budget, then past the disabled cost budget to the
+# fresh-context toggle, then back to the objective.
+timeline: Timeline = ["/goal edit\r", "\t", "\t", "\t", " now", take_snapshot()]
 
 screen_contains = (
     "Cost budget",

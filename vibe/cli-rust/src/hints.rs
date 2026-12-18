@@ -23,6 +23,9 @@ pub mod key {
     pub const ENTER_S: &str = "Enter/s";
     pub const ENTER_E: &str = "Enter/e";
     pub const ENTER_O: &str = "Enter/o";
+    pub const ENTER_V: &str = "Enter/v";
+    /// Reorders a row up (`u`) or down (`n`).
+    pub const U_N: &str = "u/n";
     pub const SPACE: &str = "Space";
     pub const SPACE_ENTER: &str = "Space/Enter";
     pub const YES_ENTER: &str = "y/Enter";
@@ -151,6 +154,10 @@ pub mod action {
     pub const PAUSE: &str = "pause";
     pub const RESUME: &str = "resume";
     pub const CLEAR: &str = "clear";
+    pub const MOVE: &str = "move";
+    pub const QUEUE_LIST: &str = "queue";
+    pub const DISABLE_VERIFY: &str = "disable verify";
+    pub const ENABLE_VERIFY: &str = "enable verify";
     pub const RESTORE_STASH: &str = "restore stash";
     pub const SWITCH_FIELD: &str = "switch field";
     pub const SWITCH_TAB: &str = "switch tab";

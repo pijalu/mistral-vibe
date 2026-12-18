@@ -32,25 +32,31 @@ _HIGH_RISK_ASKED_FOR = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("switch", "policy", "bound"),
+    ("switch", "policy", "goal_policy", "inner_bound"),
     [
-        pytest.param(True, "smart-approve", True, id="on-in-smart-approve"),
-        pytest.param(False, "smart-approve", False, id="off"),
-        pytest.param(True, "ask", False, id="on-in-ask"),
+        pytest.param(True, "smart-approve", True, True, id="on-in-smart-approve"),
+        pytest.param(False, "smart-approve", False, False, id="runtime-classifies"),
+        pytest.param(True, "ask", True, False, id="on-in-ask"),
+        pytest.param(False, "ask", True, False, id="off-in-ask"),
     ],
 )
-async def test_the_policy_is_bound_only_when_the_switch_is_on_in_smart_approve(
+async def test_the_goal_policy_is_bound_unless_the_runtime_classifies(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     process_services: ProcessServices,
     switch: bool,
     policy: str,
-    bound: bool,
+    goal_policy: bool,
+    inner_bound: bool,
 ) -> None:
     """*Prepare*: A Session context with the switch on or off.
     *Do*: Derive its config in Smart Approve or ask mode.
-    *Assert*: The runtime gets a ``tool_policy`` only with the switch on in
-        Smart Approve mode; the gate stays ``classify`` in Smart Approve either way.
+    *Assert*: The runtime gets the goal-aware ``tool_policy`` (ADR 0030)
+        except when Smart Approve classifies in the runtime — a bound policy
+        would replace the runtime's own classifier for every classify-mode
+        call; its inner Smart Approve policy is bound only with the switch on
+        in Smart Approve mode; the gate stays ``classify`` in Smart Approve
+        either way.
     """
     # Prepare
     context = await _context(tmp_path, monkeypatch, process_services, switch=switch)
@@ -61,7 +67,14 @@ async def test_the_policy_is_bound_only_when_the_switch_is_on_in_smart_approve(
     derivation = context.derive(_settings())
 
     # Assert
-    assert (derivation.adapter_config.tool_policy is not None) is bound
+    from vibe.app_server._goal_policy import GoalToolPolicy
+
+    tool_policy = derivation.adapter_config.tool_policy
+    if not goal_policy:
+        assert tool_policy is None
+    else:
+        assert isinstance(tool_policy, GoalToolPolicy)
+        assert (tool_policy.inner is not None) is inner_bound
     expected_mode = "classify" if policy == "smart-approve" else "ask"
     assert derivation.adapter_config.tool_modes["file_system.bash"] == expected_mode
 

@@ -290,6 +290,44 @@ class SandboxConfig(BaseModel):
     network: SandboxNetworkConfig = Field(default_factory=SandboxNetworkConfig)
 
 
+class GoalsConfig(BaseModel):
+    """Autonomous goal behavior: done-gate, verification, queue, and watchdog."""
+
+    model_config = _GROUP_CONFIG
+
+    # How strictly model-initiated completion is checked: verify (challenge
+    # round-trip), evidence (reason required), off (immediate close).
+    done_gate: Literal["verify", "evidence", "off"] = "evidence"
+    # How much autonomy the model has with goal tooling: off (the model cannot
+    # start goal work), ask (starting goal work prompts the user), auto (full
+    # autonomy). Dangerous mutations (cancel, replace, verify edits) prompt in
+    # every mode. Smart/auto-approve can answer the prompts automatically.
+    autonomy: Literal["off", "ask", "auto"] = "ask"
+    # How strongly the model is prompted to use goal tooling: off (no
+    # reminders), default (the standard per-turn reminders), strong (an
+    # explicit instruction each turn).
+    hints: Literal["off", "default", "strong"] = "default"
+    # Execute recorded verify commands at completion.
+    verify_commands: bool = True
+    # Hard bound on a single verify-command execution, in seconds. Max 3600.
+    verify_timeout_seconds: int = Field(default=120, ge=1, le=3600)
+    # Consecutive verification failures before the failure message escalates.
+    # -1 removes the cap. Never blocks the goal.
+    max_verify_failures: int = 3
+    # Stale turns before a stall challenge. -1 or 0 disables the watchdog.
+    stall_turns: int = 0
+    # Implicit hard turn ceiling for new goals. -1 = unlimited.
+    default_turn_budget: int = 50
+    # Independent completion auditor: off, same, or model:<id>.
+    judge: str = "off"
+    # Run new goals on a clean context (objective + handover only).
+    fresh_context: bool = False
+    # Spawn an investigation goal when a goal blocks with justification.
+    auto_unblock: bool = True
+    # Days to keep terminal goal records. 0 = keep forever.
+    retention_days: int = 30
+
+
 # Mistral's internal AI gateway, an OpenAI-compatible proxy whose vision models
 # take images in a tool message.
 _TOOL_RESULT_IMAGE_HOSTS = frozenset({"internal-ai-gateway.mistralai.com"})

@@ -42,6 +42,7 @@ def with_surface_instructions(
     surface: ClientSurface,
     loadable_skills: Collection[str],
     final_message: bool,
+    goal_hints: Literal["off", "default", "strong"] = "default",
 ) -> str:
     """Append ``surface``'s block to the product prompt of ``variant``.
 
@@ -50,14 +51,16 @@ def with_surface_instructions(
     names the session's ``skill`` tool can load: the block points only to
     those, so a session started without a plugin, or without the tool, is
     never told to load a skill it does not have. ``final_message`` adds the
-    final-message paragraph, while its experiment rolls out.
+    final-message paragraph, while its experiment rolls out. ``goal_hints``
+    is the session's ``goals.hints``: "strong" adds the goal-work paragraph,
+    "off" and "default" leave the block as it is.
     """
     layout = (
         _DEFAULT_LAYOUT
         if variant is None
         else _VARIANT_LAYOUTS.get(variant, _DEFAULT_LAYOUT)
     )
-    block = _surface_block(surface, layout, loadable_skills, final_message)
+    block = _surface_block(surface, layout, loadable_skills, final_message, goal_hints)
     return f"{instructions}\n\n{block}"
 
 
@@ -135,6 +138,17 @@ _RESPONSE_FORMAT_OPENING = (
     " multi-step flow."
 )
 
+# Added only under goals.hints="strong": the explicit instruction the setting
+# promises. The autonomy clause states the default mode's gate, so the model
+# expects the approval prompt instead of reading it as a refusal.
+_GOAL_HINT_STRONG = (
+    "**Goal work.** Put non-trivial multi-step work in a goal via the `goal`"
+    " tool, even when nobody asked: a recorded completion criterion and verify"
+    " command prove the result instead of your asserting it. With"
+    ' goals.autonomy="ask" (the default), starting goal work prompts the user'
+    " for approval."
+)
+
 _RESPONSE_FORMATS: dict[ClientSurface, str] = {
     "cli": f"""\
 {_RESPONSE_FORMAT_OPENING}
@@ -199,6 +213,7 @@ def _surface_block(
     layout: _VariantLayout,
     loadable_skills: Collection[str],
     final_message: bool,
+    goal_hints: Literal["off", "default", "strong"],
 ) -> str:
     sections = [f"{'#' * layout.heading_level} {_HEADINGS[surface]}"]
     if surface == "desktop":
@@ -210,4 +225,6 @@ def _surface_block(
         sections.append(_RESPONSE_FORMATS[surface])
     if surface == "desktop":
         sections.append(_DESKTOP_RENDERING)
+    if goal_hints == "strong":
+        sections.append(_GOAL_HINT_STRONG)
     return "\n\n".join(sections)

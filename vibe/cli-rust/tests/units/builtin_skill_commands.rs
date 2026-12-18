@@ -23,7 +23,7 @@ const UNDOCUMENTED_BY_DESIGN: [&str; 1] = ["/stress"];
 const PLATFORM_COMMANDS: [&str; 1] = ["/paste-image"];
 
 fn is_token_char(ch: char) -> bool {
-    ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-'
+    ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == ':'
 }
 
 /// Backticked `/command` tokens, skipping paths such as `/v1/traces`.

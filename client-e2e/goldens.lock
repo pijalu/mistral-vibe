@@ -667,27 +667,37 @@ goal/clear_confirm a961b6e7051a
 
 goal/complete_then_cleared 75c328627ba6
 
-goal/cost_budget_edit 6c94a7268da8
+goal/cost_budget_edit 2cecfaca964f
 
 goal/cost_budget_limited c774d4977819
 
-goal/cost_budget_panel 956d0594d9ff
+goal/cost_budget_panel 9baa222cefea
 
-goal/cost_budget_unpriced eb7e97b1a89b
+goal/cost_budget_unpriced 7b846bc2bb61
 
 goal/cost_notices c774d4977819
 
-goal/cost_panel 77b84b5cfa91
+goal/cost_panel d7e5b2041d79
+
+goal/detail_blocked_needs 73a69b099f84
+
+goal/detail_fields 77473d8860dd
 
 goal/detail_panel 601122d728f9
 
-goal/detail_paused 48c2eac203c8
+goal/detail_paused 5102bd61a576
+
+goal/disable_verify_confirm 9d9021ea4e8d
 
 goal/edit_panel 1ad91bb50ee1
 
-goal/edit_rejected 6fe505f2ea6a
+goal/edit_rejected 3b9870a97ac0
 
-goal/edit_shift_tab b5272585cec7
+goal/edit_shift_tab 27cd97e278fa
+
+goal/goal_active_confirm d36cd720ada7
+
+goal/list_panel 553da997c4a0
 
 goal/no_goal a0dae0053c5f
 
@@ -697,21 +707,31 @@ goal/notice_continuation efb8166484f0
 
 goal/notice_long_objective ba189d6a1084
 
+goal/notice_promoted 79b0f4c9e42c
+
 goal/notice_resume 0eeb57ac009d
 
-goal/notice_stops b9a813a947c9
+goal/notice_stops adc502583345
 
-goal/replace_complete a4b0cbefd294
+goal/pause_next b7280e496cd5
 
-goal/replace_confirm b68707495e70
+goal/queue_manager 315b177f1026
+
+goal/queue_push 3e48a0c4de49
+
+goal/queue_refresh_on_promotion 1575cd9881bb
+
+goal/replace_complete 89a3d240afa0
+
+goal/replace_confirm f4d07097c173
 
 goal/resume_prompt dd76f2241775
 
-goal/resume_prompt_accept f0e19c30b11e
+goal/resume_prompt_accept e0b5f4ed721c
 
 goal/resume_prompt_feedback e4c3535e87c3
 
-goal/resume_prompt_vim f5643dbbcdac
+goal/resume_prompt_vim 7465e9d897de
 
 goal/row_selection dfe1ee500ced
 
@@ -719,9 +739,13 @@ goal/row_statuses 83a07091b075
 
 goal/short_terminal f11ceb73556b
 
-goal/unsupported dee1bf7744ca
+goal/unsupported 249dd1e6113d
 
 goal/usage_limit 95d46084d9e3
+
+goal/verify_command 56e493bb67a9
+
+goal/verify_evidence 74cc15ee990c
 
 hints/narrow_config cce0ba7e40f9
 
@@ -1699,7 +1723,7 @@ rail/agents_stop_all cc88df69ecb1
 
 rail/agents_stop_all_failed 96ab39b67b68
 
-rail/arrow_windows 7d65100d2e99
+rail/arrow_windows 305a92abe926
 
 rail/child_view_esc c774d4977819
 
@@ -1719,19 +1743,17 @@ rail/ctrl_x_twice_keeps_letters c774d4977819
 
 rail/focus_mistral_dark f1bc7e4673fc
 
-rail/goal_panel c774d4977819
+rail/goal_click_list b39211f917bc
 
-rail/goal_paused e94a1a3fe26c
+rail/goal_list_clear 1e331baa87ca
 
-rail/goal_window 6cd9b6228610
+rail/goal_list_pause 2dbc8ade0584
 
-rail/goal_window_clear 395135b1bb35
+rail/goal_list_rail 26c70749d84d
 
-rail/goal_window_cost c774d4977819
+rail/goal_panel 330c81793e91
 
-rail/goal_window_cost_budget c774d4977819
-
-rail/goal_window_pause 69c3a45a9fe1
+rail/goal_paused cd02fc6f1488
 
 rail/hint_back_after_a_week c774d4977819
 
@@ -1763,7 +1785,7 @@ rail/question_letters 323d9d269bd4
 
 rail/question_window c774d4977819
 
-rail/switch_window cdbfe31ec785
+rail/switch_window 9029b5510c5c
 
 rail/tab_windows 8e82f023beec
 
@@ -1775,7 +1797,7 @@ rail/tasks_output_back c774d4977819
 
 rail/tasks_output_click db6c631a3501
 
-rail/tasks_output_expand 2aeaa6c39486
+rail/tasks_output_expand da52dd139c69
 
 rail/tasks_output_expand_all 578b8a59f354
 
@@ -1825,7 +1847,7 @@ rail/todo_window 599733dafe1b
 
 rail/todo_window_scroll c774d4977819
 
-rail/window_selection bbe96626740b
+rail/window_selection e7d907a7c10d
 
 raw/raw_copy_indented 140542cc06b7
 
@@ -2363,7 +2385,7 @@ slash_command/slash_command_caret_filter 6bc7c78b9b92
 
 slash_command/slash_command_click f017ea2887ed
 
-slash_command/slash_command_menu dbea19d919b5
+slash_command/slash_command_menu bf2b60118cdd
 
 slash_command/slash_command_menu_closes_after_command f017ea2887ed
 
@@ -2377,9 +2399,9 @@ slash_command/slash_command_rank 1f8c6ef30287
 
 slash_command/slash_command_retry_retro e5286ae166bc
 
-slash_command/slash_command_scroll 67fd487be60d
+slash_command/slash_command_scroll 224075814f0f
 
-slash_command/slash_command_wheel 39045a324fdc
+slash_command/slash_command_wheel 7fd23803002f
 
 slash_command/slash_command_while_busy 6b0187bf87a6
 
@@ -2561,7 +2583,7 @@ storage/details_worktrees 77a17b4f9ed5
 
 storage/first_scan 5745ec91836e
 
-storage/flag_off 11a09b44cbc4
+storage/flag_off 16eebf4b15a3
 
 storage/flag_off_low_disk e6a5d903e732
 
@@ -3041,7 +3063,7 @@ user_hints/select_copy_with_rail c774d4977819
 
 user_hints/select_reply_past_tip 79f77fe0b4e2
 
-user_hints/sporadic_working_tips 6671ccdebaf2
+user_hints/sporadic_working_tips 1052a86e876d
 
 user_hints/working_tip ab47d199a47f
 

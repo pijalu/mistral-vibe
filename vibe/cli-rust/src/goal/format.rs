@@ -105,6 +105,8 @@ fn budget_reached_text(budget: Option<ReachedBudget>) -> &'static str {
     match budget {
         Some(ReachedBudget::Token) => "token budget reached",
         Some(ReachedBudget::Cost) => "cost budget reached",
+        Some(ReachedBudget::Turn) => "turn budget reached",
+        Some(ReachedBudget::WallClock) => "wall-clock budget reached",
         Some(ReachedBudget::Unknown) | None => "budget reached",
     }
 }
@@ -114,6 +116,8 @@ pub fn stop_message(budget: Option<ReachedBudget>) -> &'static str {
     match budget {
         Some(ReachedBudget::Token) => "Goal stopped: token budget reached",
         Some(ReachedBudget::Cost) => "Goal stopped: cost budget reached",
+        Some(ReachedBudget::Turn) => "Goal stopped: turn budget reached",
+        Some(ReachedBudget::WallClock) => "Goal stopped: wall-clock budget reached",
         Some(ReachedBudget::Unknown) | None => "Goal stopped: budget reached",
     }
 }

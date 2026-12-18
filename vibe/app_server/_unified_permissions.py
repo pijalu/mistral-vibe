@@ -59,6 +59,12 @@ from vibe.app_server._client_provided_tools import (
 )
 from vibe.app_server._cron import CRON_TOOL_NAME
 from vibe.app_server._git_hold import git_hold
+from vibe.app_server._goal import GOAL_TOOL_NAMES
+from vibe.app_server._goal_policy import (
+    classify_goal_call,
+    goal_call_decision,
+    goal_deny_reason,
+)
 from vibe.app_server._pr_archive_on_merge import SET_PR_ARCHIVE_ON_MERGE_TOOL_NAME
 from vibe.app_server._pr_attach import (
     ATTACH_PULL_REQUEST_TOOL_NAME,
@@ -153,10 +159,13 @@ _SHELL_TOOL_SOURCES = frozenset({"bash", "powershell", "git_bash"})
 # Cron schedules this session's own prompts; session/project reads change
 # nothing. Marking seen, renaming and pinning only update session metadata. These tools
 # are allowed by default; explicit per-tool permissions still take precedence.
+# Goal tools default to allowed at the name level too: the per-call goal rules
+# (ADR 0030) add the gating on top of this default.
 _ALLOWED_BY_DEFAULT = frozenset({
     ATTACH_PULL_REQUEST_TOOL_NAME,
     CRON_TOOL_NAME,
     DETACH_PULL_REQUEST_TOOL_NAME,
+    *GOAL_TOOL_NAMES,
     LIST_PROJECTS_TOOL_NAME,
     LIST_SESSIONS_TOOL_NAME,
     MARK_SESSIONS_SEEN_TOOL_NAME,
@@ -1585,6 +1594,22 @@ class UnifiedPermissionResolver:
             return await self._decide_client_origin_tool(route, arguments)
         outcome = self._resolve_provided_tool(route)
         name = self._provided_names.resolve(route)
+        goal_kind = classify_goal_call(route, arguments)
+        if goal_kind is not None:
+            # Goal calls are gated per call by the same deterministic rules
+            # the direct path's ToolPolicy applies (ADR 0030). A configured
+            # permission still wins when it is the more restrictive of the two.
+            if outcome.decision == "deny":
+                return outcome
+            autonomy = self._config.config.goals.autonomy
+            decision = goal_call_decision(goal_kind, autonomy, can_ask_user=True)
+            if decision == "deny":
+                return PermissionOutcome(
+                    decision="deny", reason=goal_deny_reason(goal_kind, autonomy, True)
+                )
+            if decision == "ask" or outcome.decision == "ask":
+                return PermissionOutcome(decision="ask")
+            return PermissionOutcome(decision="allow", allow_source="rule")
         if (
             outcome.decision == "ask"
             and name == MOVE_TO_PROJECT_TOOL_NAME

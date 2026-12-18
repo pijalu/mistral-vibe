@@ -74,8 +74,9 @@ fn ctrl_c_closes_a_rail_window_and_keeps_the_draft_it_hides() {
 
 #[test]
 fn a_paste_over_a_rail_window_skips_the_hidden_composer() {
-    let mut app = with_goal("Ship it");
-    rail::open(&mut app, &stub(), Item::Goal);
+    let mut app = App::default();
+    with_todos(&mut app, 2);
+    rail::open(&mut app, &stub(), Item::Plan);
     rail::enter(&mut app);
     rail::leave(&mut app);
 
@@ -121,11 +122,11 @@ fn the_tasks_window_paints_and_highlights_the_scrolled_rows() {
 }
 
 #[test]
-fn the_goal_window_fits_a_wrapped_objective_and_its_usage() {
+fn the_goal_list_fits_a_wrapped_objective() {
     let mut app = with_goal(&"word ".repeat(48));
     rail::open(&mut app, &stub(), Item::Goal);
 
-    assert!(row_of(&draw(&mut app), "tokens").is_some());
+    assert!(row_of(&draw(&mut app), "word").is_some());
 }
 
 #[test]
@@ -213,10 +214,11 @@ fn ctrl_x_skips_a_rail_too_narrow_to_paint() {
 
 #[test]
 fn ctrl_d_leaves_the_draft_a_rail_window_hides() {
-    let mut app = with_goal("Ship it");
+    let mut app = App::default();
+    with_todos(&mut app, 2);
     app.chat_input.input = "secret".into();
     app.chat_input.cursor = 0;
-    rail::open(&mut app, &stub(), Item::Goal);
+    rail::open(&mut app, &stub(), Item::Plan);
 
     assert_eq!(
         handle_priority_key(&mut app, &stub(), ctrl('d')),
@@ -249,9 +251,10 @@ fn a_window_drops_its_selection_when_it_scrolls_or_its_item_leaves() {
 
 #[test]
 fn window_hints_drop_from_the_front_to_keep_the_border() {
-    let mut app = with_goal(&"word ".repeat(40));
+    let mut app = App::default();
+    with_todos(&mut app, 14);
     let buffer = render(30, 30, |frame| {
-        rail::open(&mut app, &stub(), Item::Goal);
+        rail::open(&mut app, &stub(), Item::Plan);
         app.draw(frame)
     });
     let bottom = rows(&buffer)
@@ -259,23 +262,6 @@ fn window_hints_drop_from_the_front_to_keep_the_border() {
         .find(|row| row.contains("Esc close"))
         .expect("hints");
     assert!(bottom.trim_end().ends_with('┘'), "{bottom}");
-}
-
-#[test]
-fn ctrl_c_closes_the_goal_edit_over_its_window_and_keeps_the_draft() {
-    let mut app = with_goal("Ship it");
-    app.chat_input.input = "secret draft".into();
-    rail::open(&mut app, &stub(), Item::Goal);
-    press(&mut app, KeyCode::Char('e'));
-    assert!(app.goal.panel.is_some());
-
-    assert_eq!(
-        handle_priority_key(&mut app, &stub(), ctrl('c')),
-        Some(false)
-    );
-    assert!(app.goal.panel.is_none());
-    assert_eq!(rail::window(&app), Some(Item::Goal));
-    assert_eq!(app.chat_input.full_text(), "secret draft");
 }
 
 #[test]
@@ -325,4 +311,17 @@ fn a_chip_under_the_mouse_tints_while_a_window_is_open() {
         vibe_rs::ui::rail::draw(&mut app, frame, area)
     });
     assert_ne!(buffer[(goal.1, 0)].bg, buffer[(0, 0)].bg);
+}
+
+#[test]
+fn the_goal_window_lists_the_queued_goals_below_the_current_one() {
+    let mut app = with_goal("Ship it");
+    app.goal.queue = vec![
+        serde_json::from_value(json!({"id": "q-1", "objective": "Write the docs"})).unwrap(),
+        serde_json::from_value(json!({"id": "q-2", "objective": "Fix the bug"})).unwrap(),
+    ];
+    rail::open(&mut app, &stub(), Item::Goal);
+    let drawn = draw(&mut app);
+    assert!(row_of(&drawn, "2/3 Write the docs").is_some());
+    assert!(row_of(&drawn, "3/3 Fix the bug").is_some());
 }

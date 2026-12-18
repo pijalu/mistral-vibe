@@ -45,11 +45,16 @@ fn esc_goes_back_to_the_list_then_closes() {
 }
 
 #[test]
-fn esc_in_a_window_switched_to_from_an_output_closes_it() {
+fn esc_in_the_list_switched_to_from_an_output_closes_it() {
     let mut app = showing_output();
     rail::open(&mut app, &stub(), Item::Goal);
+    assert!(app.goal.panel.is_some());
+    assert!(
+        app.tasks_panel.shown().is_none(),
+        "opening the list closes the output"
+    );
     press(&mut app, KeyCode::Esc);
-    assert_eq!(rail::window(&app), None);
+    assert!(app.goal.panel.is_none());
 }
 
 #[test]
@@ -133,13 +138,13 @@ fn scrolling_the_output_keeps_its_selection() {
     app.rail.scroll_top = 10;
     rail::scroll(&mut app, false, 3);
     assert!(app.selection.region.is_some());
-    rail::open(&mut app, &stub(), Item::Goal);
+    rail::open(&mut app, &stub(), Item::Plan);
     crate::support::render(100, 40, |f| app.draw(f));
     app.selection.region = Some(output_selection(5, 7));
     app.rail.scroll_max = 10;
     rail::scroll(&mut app, true, 3);
     assert!(
         app.selection.region.is_none(),
-        "a goal selection stays on screen, not on text"
+        "a plan selection stays on screen, not on text"
     );
 }

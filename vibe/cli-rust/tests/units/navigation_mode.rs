@@ -257,14 +257,20 @@ fn enter_on_the_model_names_why_the_session_cannot_take_it() {
 }
 
 #[test]
-fn ctrl_x_over_an_open_window_leaves_the_composer_targets_alone() {
+fn ctrl_x_over_the_goal_list_closes_it_like_a_picker() {
     let mut app = ready(with_items(false));
     rail::open(&mut app, &crate::support::stub(), Item::Goal);
+    redraw(&mut app);
     app.rail.hidden = rail::items(&app);
     send_key(&mut app, ctrl('x'));
-    assert_eq!(
-        app.rail.chrome, None,
-        "no chip fits, yet the window keeps the keyboard"
+    assert!(
+        app.goal.panel.is_none(),
+        "Ctrl+X closes the read-only list like a picker"
     );
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert_eq!(
+        app.rail.chrome,
+        Some(Chrome::Model),
+        "no chip fits: the composer targets take over"
+    );
+    assert_eq!(app.focus(), Focus::Rail);
 }

@@ -24,6 +24,7 @@ pub enum Step {
     QueueSelection,
     CopyInput,
     CloseRailWindow,
+    CloseGoalPanel,
     LeaveRail,
     ClosePicker,
     CloseSessionsPage,
@@ -84,6 +85,8 @@ pub fn step(app: &App) -> Step {
         ),
         // A rail window hides the composer, so it closes before an unseen draft is cleared or a subagent view arms quit.
         (crate::rail::closes_window(app), Step::CloseRailWindow),
+        // The goal list hides the composer like a rail window, so Ctrl+C closes it before an unseen draft is cleared.
+        (crate::goal::closes_panel(app), Step::CloseGoalPanel),
         // The rail set over an approval or a question hides it, so Ctrl+C comes back to it like Esc, never rejecting it unseen.
         (crate::rail::over_answer(app), Step::LeaveRail),
         // A picker navigation mode opened over the approval or question it set aside hides the composer too, so it closes as its Esc would.
@@ -149,6 +152,7 @@ pub fn run(app: &mut App, client: &Arc<Client>, key: KeyEvent) -> bool {
         Step::QueueSelection => message_queue::handle_selection_key(app, client, key),
         Step::CopyInput => _ = super::copy_selected_input(app),
         Step::CloseRailWindow => _ = crate::rail::close_window(app),
+        Step::CloseGoalPanel => _ = crate::goal::close_panel(app),
         Step::LeaveRail => crate::rail::leave(app),
         Step::ClosePicker => _ = crate::rail::leave_box(app, client),
         Step::CloseSessionsPage => crate::sessions_page::close(app, client),

@@ -118,6 +118,7 @@ from vibe.app_server.models import (
     TurnContextInputEntry as TurnContextInputEntry,
     TurnInputEntry,
     TurnUserInputEntry,
+    UpcomingGoal,
     UserDisplayContent,
     WorkspaceTrustDecision,
     WorkspaceTrustDetails,
@@ -180,7 +181,14 @@ SERVER_METHODS: tuple[str, ...] = (
     "imports/start",
     "goal/clear",
     "goal/get",
+    "goal/queue/append",
+    "goal/queue/clear",
+    "goal/queue/list",
+    "goal/queue/remove",
+    "goal/queue/reorder",
+    "goal/queue/update",
     "goal/set",
+    "goal/verify",
     "hooks/delete",
     "hooks/list",
     "hooks/save",
@@ -4322,6 +4330,9 @@ class GoalSetParams(ProtocolModel):
     status: Literal["active", "paused"] | None = None
     token_budget: int | None = None
     cost_budget_usd: float | None = None
+    pause_after_complete: bool | None = None
+    verify_disabled: bool | None = None
+    fresh_context: bool | None = None
 
 
 class GoalSetResponse(ProtocolModel):
@@ -4336,6 +4347,88 @@ class GoalClearParams(ProtocolModel):
 
 class GoalClearResponse(ProtocolModel):
     cleared: bool
+
+
+class GoalVerifyParams(ProtocolModel):
+    """Trigger verification of the current goal's completion evidence."""
+
+    session_id: str
+    expected_goal_id: str
+
+
+class GoalVerifyResponse(ProtocolModel):
+    goal: PublicGoal
+    verified: bool
+    message: str
+
+
+class GoalQueueListParams(ProtocolModel):
+    session_id: str
+
+
+class GoalQueueListResponse(ProtocolModel):
+    goals: list[UpcomingGoal]
+    active_goal: PublicGoal | None = None
+
+
+class GoalQueueAppendParams(ProtocolModel):
+    session_id: str
+    objective: str
+    name: str | None = None
+    completion_criterion: str | None = None
+    verify_command: str | None = None
+    verify_timeout_ms: int | None = None
+    fresh_context: bool = False
+    handover: str | None = None
+    prepend: bool = False
+
+
+class GoalQueueAppendResponse(ProtocolModel):
+    goals: list[UpcomingGoal]
+
+
+class GoalQueueRemoveParams(ProtocolModel):
+    session_id: str
+    goal_id: str
+
+
+class GoalQueueRemoveResponse(ProtocolModel):
+    goals: list[UpcomingGoal]
+    removed: UpcomingGoal | None = None
+
+
+class GoalQueueReorderParams(ProtocolModel):
+    session_id: str
+    goal_id: str
+    direction: Literal["up", "down"]
+
+
+class GoalQueueReorderResponse(ProtocolModel):
+    goals: list[UpcomingGoal]
+
+
+class GoalQueueClearParams(ProtocolModel):
+    session_id: str
+
+
+class GoalQueueClearResponse(ProtocolModel):
+    cleared: list[UpcomingGoal]
+
+
+class GoalQueueUpdateParams(ProtocolModel):
+    session_id: str
+    goal_id: str
+    objective: str | None = None
+    name: str | None = None
+    token_budget: int | None = None
+    cost_budget_usd: float | None = None
+    handover: str | None = None
+    fresh_context: bool | None = None
+
+
+class GoalQueueUpdateResponse(ProtocolModel):
+    goals: list[UpcomingGoal]
+    updated: UpcomingGoal | None = None
 
 
 class RememberedApprovalLifetime(StrEnum):

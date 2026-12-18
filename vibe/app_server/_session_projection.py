@@ -128,6 +128,7 @@ from vibe.app_server.models import (
     SkillEffectDetail,
     TokenUsage as VibeTokenUsage,
     TurnErrorCode,
+    UpcomingGoal,
 )
 from vibe.app_server.protocol import (
     SESSION_LIST_CURSOR_INVALID,
@@ -482,6 +483,8 @@ def read_response(  # noqa: PLR0913 - one read input per keyword, all keyword-on
     scheduled_loops: Sequence[ScheduledPrompt],
     # Required for the same reason: None means the session has no goal.
     goal: PublicGoal | None,
+    # Required for the same reason: the queue is the session's, whole.
+    goal_queue: Sequence[UpcomingGoal],
     # The goal's transcript notices, which the app server keeps (empty for none).
     goal_notices: Sequence[PublicNoticeEntry],
     # Required for the same reason: None means the session runs no connector
@@ -547,6 +550,7 @@ def read_response(  # noqa: PLR0913 - one read input per keyword, all keyword-on
             worktree=worktree,
             scheduled_loops=scheduled_loops,
             goal=goal,
+            goal_queue=goal_queue,
             started_by_session_id=started_by_session_id,
             read_only_reason=read_only_reason,
         ).model_copy(update={"capabilities": session_capabilities(runtime_type)}),
@@ -806,7 +810,7 @@ def public_session_status(status: object) -> VibePublicSessionStatus:
     return VibeIdleSessionStatus()
 
 
-def public_session(
+def public_session(  # noqa: PLR0913 - one read input per keyword, all keyword-only
     session: HarnessPublicSession,
     cwd: str | None,
     *,
@@ -816,6 +820,7 @@ def public_session(
     worktree: PublicSessionWorktree | None = None,
     scheduled_loops: Sequence[ScheduledPrompt] = (),
     goal: PublicGoal | None = None,
+    goal_queue: Sequence[UpcomingGoal] = (),
     started_by_session_id: str | None,
     read_only_reason: ReadOnlyReason | None = None,
 ) -> PublicSession:
@@ -844,6 +849,7 @@ def public_session(
         harness=harness,
         loops=[project_scheduled_loop(loop) for loop in scheduled_loops],
         goal=goal,
+        goal_queue=list(goal_queue),
         project=(
             public_session_project(metadata.project)
             if metadata is not None and metadata.project is not None

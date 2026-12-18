@@ -53,6 +53,7 @@ timeline: Timeline = [
 ]
 
 screen_contains = (
-    "! Goal paused: turn interrupted",
+    "! Goal paused · 12.5K / 50K tokens · 4m",
+    "Turn interrupted",
     "✓ Goal complete · 40K tokens · 1h12m · Make the parity suite pass",
 )

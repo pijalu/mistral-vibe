@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 import pytest
 
@@ -33,6 +34,7 @@ def _prompt(
     loadable_skills: frozenset[str] = _DESKTOP_SKILLS,
     *,
     final_message: bool = False,
+    goal_hints: Literal["off", "default", "strong"] = "default",
 ) -> tuple[str, str]:
     common = build_vibe_code_system_instructions(variant=variant)
     return common, with_surface_instructions(
@@ -41,6 +43,7 @@ def _prompt(
         surface=surface,
         loadable_skills=loadable_skills,
         final_message=final_message,
+        goal_hints=goal_hints,
     )
 
 
@@ -309,3 +312,40 @@ def test_an_unknown_variant_takes_the_default_layout() -> None:
 
     # Assert
     assert unknown == default
+
+
+@pytest.mark.parametrize("surface", sorted(_HEADINGS))
+@pytest.mark.parametrize("variant", _VARIANTS)
+def test_strong_goal_hints_add_the_goal_work_paragraph(
+    variant: str, surface: ClientSurface
+) -> None:
+    """*Prepare*: Each variant on each surface, with goals.hints="strong".
+    *Do*: Append the surface's block.
+    *Assert*: The block carries the goal-work paragraph once: put multi-step
+    work in a goal, and expect the approval prompt asking mode gives.
+    """
+    # Do
+    common, instructions = _prompt(variant, surface, goal_hints="strong")
+
+    # Assert
+    block = instructions.removeprefix(f"{common}\n\n")
+    assert block.count("**Goal work.**") == 1
+    assert "Put non-trivial multi-step work in a goal via the `goal` tool" in block
+    assert 'goals.autonomy="ask"' in block
+    assert "prompts the user for approval" in block
+
+
+@pytest.mark.parametrize("goal_hints", ["off", "default"])
+def test_no_goal_work_paragraph_without_strong_goal_hints(
+    goal_hints: Literal["off", "default"],
+) -> None:
+    """*Prepare*: goals.hints off or at its default.
+    *Do*: Append the surface's block.
+    *Assert*: The block carries no goal-work paragraph, so these sessions
+    keep the prompt they had.
+    """
+    # Do
+    _, instructions = _prompt("cli", "cli", goal_hints=goal_hints)
+
+    # Assert
+    assert "**Goal work.**" not in instructions

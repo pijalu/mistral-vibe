@@ -44,7 +44,7 @@ fn word_boundary_match(pattern: &[char], text: &[char], original: &[char]) -> Op
             break;
         }
         let is_boundary = index == 0
-            || matches!(text[index - 1], '/' | '-' | '_' | '.')
+            || matches!(text[index - 1], '/' | '-' | '_' | '.' | ':')
             || original.get(index).is_some_and(|character| {
                 character.is_uppercase()
                     && original
@@ -116,7 +116,7 @@ fn calculate_score(
         }
     }
     for (pattern_index, &text_index) in indices.iter().enumerate() {
-        if text_index == 0 || matches!(text_lower[text_index - 1], '/' | '-' | '_' | '.') {
+        if text_index == 0 || matches!(text_lower[text_index - 1], '/' | '-' | '_' | '.' | ':') {
             score += 10;
         } else if text_original.get(text_index).is_some_and(|character| {
             character.is_uppercase()

@@ -179,6 +179,61 @@ fn retry_and_retro_rank_the_same_whatever_the_skill_order() {
 }
 
 #[test]
+fn colon_commands_appear_in_completion() {
+    let mut app = App::default();
+    // Typing "goal:" surfaces all colon-modifier variants.
+    let labels = type_slash(&mut app, "goal:");
+    assert!(labels.contains(&"/goal:next".to_owned()), "{labels:?}");
+    assert!(
+        labels.contains(&"/goal:next:front".to_owned()),
+        "{labels:?}"
+    );
+    assert!(labels.contains(&"/goal:next:last".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"/goal:replace".to_owned()), "{labels:?}");
+}
+
+#[test]
+fn colon_prefix_narrows_to_the_matching_modifier() {
+    let mut app = App::default();
+    let labels = type_slash(&mut app, "goal:next");
+    assert_eq!(labels.first().map(String::as_str), Some("/goal:next"));
+    assert!(
+        labels.contains(&"/goal:next:front".to_owned()),
+        "{labels:?}"
+    );
+    assert!(labels.contains(&"/goal:next:last".to_owned()), "{labels:?}");
+    // /goal itself should NOT appear — "goal:next" is not a prefix of "goal".
+    assert!(!labels.contains(&"/goal".to_owned()), "{labels:?}");
+}
+
+#[test]
+fn colon_acts_as_a_word_boundary_for_fuzzy_matching() {
+    let mut app = App::default();
+    // "next" should match "/goal:next" via the ':' word boundary,
+    // ranking it above pure subsequence matches.
+    let labels = type_slash(&mut app, "next");
+    assert!(
+        labels.contains(&"/goal:next".to_owned()),
+        "'next' should match '/goal:next' via ':' boundary: {labels:?}"
+    );
+    // "replace" should match "/goal:replace".
+    let labels = type_slash(&mut app, "replace");
+    assert!(
+        labels.contains(&"/goal:replace".to_owned()),
+        "'replace' should match '/goal:replace' via ':' boundary: {labels:?}"
+    );
+}
+
+#[test]
+fn bare_goal_ranks_first_for_goal_query() {
+    let mut app = App::default();
+    let labels = type_slash(&mut app, "goal");
+    assert_eq!(labels.first().map(String::as_str), Some("/goal"));
+    // Colon variants should still appear below the exact match.
+    assert!(labels.contains(&"/goal:next".to_owned()), "{labels:?}");
+}
+
+#[test]
 fn tab_and_enter_accept_the_highlighted_row() {
     for (moves, accepted) in [(0, "retro"), (1, "retry"), (2, "retro")] {
         let mut app = retry_and_retro(["retry", "retro"]);

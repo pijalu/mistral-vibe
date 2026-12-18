@@ -19,6 +19,7 @@ pub enum Focus {
     Objective,
     Tokens,
     Cost,
+    FreshContext,
 }
 
 pub struct EditForm {
@@ -37,6 +38,9 @@ pub struct EditForm {
     /// The session's model has no configured prices and the goal has no cost
     /// budget to remove: Tab skips the cost budget field, which says why.
     pub cost_budget_disabled: bool,
+    /// The fresh-context toggle and its initial value, so only a change is sent.
+    pub fresh_context: bool,
+    pub fresh_context_initial: bool,
     pub focus: Focus,
     pub error: Option<&'static str>,
 }
@@ -56,6 +60,8 @@ impl EditForm {
             cost_budget: Field::new(format::cost_budget_text(goal.cost_budget_usd)),
             cost_budget_usd: goal.cost_budget_usd,
             cost_budget_disabled: !cost_budget_available && goal.cost_budget_usd.is_none(),
+            fresh_context: goal.fresh_context,
+            fresh_context_initial: goal.fresh_context,
             focus: Focus::Objective,
             error: None,
         }
@@ -80,8 +86,17 @@ impl EditForm {
 
     pub fn apply(&mut self, action: Action) {
         self.error = None;
+        if self.focus == Focus::FreshContext {
+            match action {
+                Action::Insert(' ') => self.fresh_context = !self.fresh_context,
+                Action::CursorLeft => self.fresh_context = false,
+                Action::CursorRight => self.fresh_context = true,
+                _ => {}
+            }
+            return;
+        }
         let field = match self.focus {
-            Focus::Objective => None,
+            Focus::Objective | Focus::FreshContext => None,
             Focus::Tokens => Some(&mut self.budget),
             Focus::Cost => Some(&mut self.cost_budget),
         };
@@ -103,16 +118,21 @@ impl EditForm {
     /// past a disabled cost budget field.
     pub fn switch_field(&mut self, back: bool) {
         let next = |focus| match (focus, back) {
-            (Focus::Objective, false) | (Focus::Cost, true) => Focus::Tokens,
-            (Focus::Tokens, false) | (Focus::Objective, true) => Focus::Cost,
-            (Focus::Cost, false) | (Focus::Tokens, true) => Focus::Objective,
+            (Focus::Objective, false) => Focus::Tokens,
+            (Focus::Tokens, false) => Focus::Cost,
+            (Focus::Cost, false) => Focus::FreshContext,
+            (Focus::FreshContext, false) => Focus::Objective,
+            (Focus::Objective, true) => Focus::FreshContext,
+            (Focus::FreshContext, true) => Focus::Cost,
+            (Focus::Cost, true) => Focus::Tokens,
+            (Focus::Tokens, true) => Focus::Objective,
         };
         self.focus = next(self.focus);
         if self.focus == Focus::Cost && self.cost_budget_disabled {
             self.focus = next(self.focus);
         }
         match self.focus {
-            Focus::Objective => {}
+            Focus::Objective | Focus::FreshContext => {}
             Focus::Tokens => self.budget.edit(Action::SelectAll),
             Focus::Cost => self.cost_budget.edit(Action::SelectAll),
         }
@@ -135,6 +155,8 @@ impl EditForm {
             objective: Some(objective.to_owned()),
             token_budget: Some(budget),
             cost_budget_usd: cost_changed.then_some(cost_budget),
+            fresh_context: (self.fresh_context != self.fresh_context_initial)
+                .then_some(self.fresh_context),
             ..Default::default()
         })
     }

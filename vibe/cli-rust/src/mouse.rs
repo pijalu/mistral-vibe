@@ -71,6 +71,8 @@ pub enum MouseTarget {
     /// The note `/scratchpad` shows, scrolled on its own.
     ScratchpadNote,
     GoalConfirm,
+    /// The unified goal list's rows.
+    GoalList,
     SessionsPage,
     /// The Sessions page preview's scrollbar: a drag scrolls its conversation.
     SessionsPreview,
@@ -414,6 +416,7 @@ fn handle_wheel(app: &mut App, event: MouseEvent) -> bool {
         | MouseTarget::SubagentList
         | MouseTarget::TasksPanel
         | MouseTarget::TranscriptSearch
+        | MouseTarget::GoalList
         | MouseTarget::Question
         | MouseTarget::McpOAuth
         | MouseTarget::ConnectorAuth => {

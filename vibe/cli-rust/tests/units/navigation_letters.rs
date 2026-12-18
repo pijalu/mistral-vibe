@@ -1,8 +1,10 @@
 //! Navigation mode's letters on the composer title and the footer: shown throughout the mode, each activating its target.
 
 use crossterm::event::KeyCode;
+use serde_json::json;
 use vibe_rs::app::App;
 use vibe_rs::focus::Focus;
+use vibe_rs::goal::Panel;
 use vibe_rs::rail::nav::{self, Chrome};
 use vibe_rs::session_nav;
 use vibe_rs::ui::composer_title::{self, Title};
@@ -200,7 +202,8 @@ fn closing_a_window_a_letter_opened_from_the_footer_comes_back_to_the_footer() {
 
     press(&mut app, KeyCode::Char('g'));
     settle(&mut app);
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
     press(&mut app, KeyCode::Esc);
     settle(&mut app);
     assert_eq!(app.focus(), Focus::Rail);
@@ -227,9 +230,13 @@ fn a_window_whose_chip_left_the_rail_still_returns_the_cursor_to_its_message() {
     let message = cursor_key(&app);
     press(&mut app, KeyCode::Char('g'));
     settle(&mut app);
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
 
-    app.goal.goal = None;
+    vibe_rs::goal::track_patch(
+        &mut app,
+        &json!({"patch": [{"op": "remove", "path": "/goal"}]}),
+    );
     settle(&mut app);
     assert!(
         session_nav::active(&app),

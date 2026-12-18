@@ -2269,6 +2269,7 @@ async def test_unified_runtime_declares_the_vibe_tool_group(
         "get_goal",
         "create_goal",
         "update_goal",
+        "goal",
     ]
     # Declaring a second group must not displace the one that was already there.
     assert groups["ui"] == ["ask_user_question"]
@@ -2545,7 +2546,7 @@ async def test_unified_runtime_offers_start_session_only_with_a_spawner(
         )
         for derivation in derivations
     ]
-    goal_tools = ["get_goal", "create_goal", "update_goal"]
+    goal_tools = ["get_goal", "create_goal", "update_goal", "goal"]
     assert vibe_tools == [
         [
             "todo",
@@ -6855,6 +6856,7 @@ async def test_back_paging_past_a_goal_notice_skips_no_entry(tmp_path: Path) -> 
             runtime_type="local",
             scheduled_loops=[],
             goal=None,
+            goal_queue=[],
             goal_notices=[notice],
             mcp_apps=None,
             plugin_owners=None,
@@ -17249,6 +17251,7 @@ def test_unified_read_projects_provider_retry_and_accepts_older_harness_state(
         runtime_type="local",
         scheduled_loops=[],
         goal=None,
+        goal_queue=[],
         goal_notices=(),
         mcp_apps=None,
         plugin_owners=None,
@@ -17260,6 +17263,7 @@ def test_unified_read_projects_provider_retry_and_accepts_older_harness_state(
         runtime_type="local",
         scheduled_loops=[],
         goal=None,
+        goal_queue=[],
         goal_notices=(),
         mcp_apps=None,
         plugin_owners=None,
@@ -17334,6 +17338,7 @@ def test_unified_read_projects_scheduled_loops_into_session(tmp_path: Path) -> N
         runtime_type="local",
         scheduled_loops=loops,
         goal=None,
+        goal_queue=[],
         goal_notices=(),
         started_by_session_id=None,
         mcp_apps=None,
@@ -17364,11 +17369,81 @@ def test_unified_read_projects_scheduled_loops_into_session(tmp_path: Path) -> N
             runtime_type="local",
             scheduled_loops=[],
             goal=None,
+            goal_queue=[],
             goal_notices=(),
             started_by_session_id=None,
             mcp_apps=None,
             plugin_owners=None,
         ).state.session.loops
+        == []
+    )
+
+
+def test_unified_read_projects_the_goal_queue_into_session(tmp_path: Path) -> None:
+    """*Prepare*: A session snapshot plus a queued goal.
+    *Do*: Translate the snapshot through the Vibe backend adapter.
+    *Assert*: The session summary carries the queue whole, and stays empty
+    without one (the additive field, ADR 0014).
+    """
+    # Prepare
+    pytest.importorskip("mistralai_vibe_local_harness.vibe")
+    from mistralai_vibe_local_harness.session_protocol import (
+        IdleSessionStatus,
+        LatestPublicHistoryPage,
+        PublicSession as HarnessPublicSession,
+        TurnQueue as HarnessTurnQueue,
+    )
+    from vibe.app_server._session_projection import read_response
+    from vibe.app_server.models import UpcomingGoal
+
+    snapshot = SimpleNamespace(
+        state=SimpleNamespace(
+            session=HarnessPublicSession(
+                id="session-root",
+                status=IdleSessionStatus(),
+                created_at=1,
+                updated_at=1,
+            ),
+            history=LatestPublicHistoryPage(entries=[]),
+            active_callbacks=[],
+            latest_turn=None,
+            turn_queue=HarnessTurnQueue(items=[], paused=False, max_items=32),
+        ),
+        watermark=1,
+    )
+    queued = UpcomingGoal(
+        id="goal-1", objective="Write the docs", created_at_ms=1, updated_at_ms=2
+    )
+
+    # Do
+    response = read_response(
+        cast(Any, snapshot),
+        str(tmp_path),
+        runtime_type="local",
+        scheduled_loops=[],
+        goal=None,
+        goal_queue=[queued],
+        goal_notices=(),
+        started_by_session_id=None,
+        mcp_apps=None,
+        plugin_owners=None,
+    )
+
+    # Assert
+    assert response.state.session.goal_queue == [queued]
+    assert (
+        read_response(
+            cast(Any, snapshot),
+            str(tmp_path),
+            runtime_type="local",
+            scheduled_loops=[],
+            goal=None,
+            goal_queue=[],
+            goal_notices=(),
+            started_by_session_id=None,
+            mcp_apps=None,
+            plugin_owners=None,
+        ).state.session.goal_queue
         == []
     )
 
@@ -17416,6 +17491,7 @@ def test_unified_read_ignores_new_background_process_fields(tmp_path: Path) -> N
         runtime_type="local",
         scheduled_loops=[],
         goal=None,
+        goal_queue=[],
         goal_notices=(),
         mcp_apps=None,
         plugin_owners=None,
@@ -17495,6 +17571,7 @@ def test_unified_read_displays_paths_relative_to_the_cwd_and_workspace_roots(
         runtime_type="local",
         scheduled_loops=[],
         goal=None,
+        goal_queue=[],
         goal_notices=(),
         mcp_apps=None,
         plugin_owners=None,

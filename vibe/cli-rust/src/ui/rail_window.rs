@@ -6,11 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders};
 use ratatui::Frame;
 
-use super::{
-    artifacts_modal, goal_panel, goal_row, hint_line, subagent_list, tasks_window, theme, todo,
-};
+use super::{artifacts_modal, hint_line, subagent_list, tasks_window, theme, todo};
 use crate::app::App;
-use crate::goal::format;
 use crate::hints::{self, action, key, Hint};
 use crate::rail::{self, Item, Scroll};
 use crate::todo_tracker::TodoStatus;
@@ -67,7 +64,7 @@ fn height(app: &App, screen: Rect, room: u16) -> u16 {
     }
 }
 
-/// Rows the window's content needs at `width` columns, up to `cap`, the goal's objective and todos wrapped.
+/// Rows the window's content needs at `width` columns, up to `cap`, the todos wrapped.
 fn content_rows(app: &App, item: Item, width: u16, cap: u16) -> u16 {
     match item {
         // `shown` never yields the loop manager, which draws as its own box.
@@ -75,7 +72,8 @@ fn content_rows(app: &App, item: Item, width: u16, cap: u16) -> u16 {
         Item::Agents => subagent_list::height(app),
         Item::Tasks => tasks_window::content_rows(app, width, cap),
         Item::Prs => crate::artifacts_modal::option_count(app) as u16,
-        Item::Goal => goal_lines(app, width).len() as u16,
+        // The goal chip opens the list panel, which draws as its own surface.
+        Item::Goal => 0,
         Item::Plan => plan_lines(app, width).len() as u16,
         Item::Search => super::transcript_search::content_rows(app, cap),
     }
@@ -105,7 +103,6 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         return super::selection::overlay_region(app, f, crate::selection::RegionId::RailWindow);
     }
     let text = match item {
-        Item::Goal => goal_lines(app, content.width),
         Item::Plan => plan_lines(app, content.width),
         _ => Vec::new(),
     };
@@ -124,7 +121,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         Item::Prs => artifacts_modal::draw_rows(app, f, content),
         Item::Search => super::transcript_search::draw(app, f, content),
         Item::Loops | Item::Tasks => {}
-        Item::Goal | Item::Plan => {
+        Item::Plan => {
             let top = match app.rail.scroll {
                 Scroll::Current => current_row(app, content.width),
                 Scroll::End => app.rail.scroll_max,
@@ -133,6 +130,8 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             app.rail.scroll_top = top.min(app.rail.scroll_max);
             lines(f, content, text, app.rail.scroll_top);
         }
+        // The goal chip opens the list panel, which draws as its own surface.
+        Item::Goal => {}
     }
     super::selection::overlay_region(app, f, crate::selection::RegionId::RailWindow);
 }
@@ -189,17 +188,8 @@ fn title(app: &App, item: Item) -> Vec<Span<'static>> {
         },
         Item::Prs => return artifacts_modal::title(app),
         Item::Search => return super::transcript_search::title(app),
-        Item::Goal => {
-            let Some(goal) = &app.goal.goal else {
-                return Vec::new();
-            };
-            let (glyph, style) = goal_row::icon(goal.status);
-            return vec![
-                Span::styled(format!("{glyph} "), style),
-                Span::styled("Goal", bold),
-                Span::styled(format!(" {}", format::status_label(goal)), muted),
-            ];
-        }
+        // The goal chip opens the list panel, which draws as its own surface.
+        Item::Goal => return Vec::new(),
         Item::Plan => (
             "Todo".to_owned(),
             crate::todo_tracker::progress_label(app.todo_tracker.todos()),
@@ -225,10 +215,8 @@ fn hints(app: &App, item: Item, scrolls: bool) -> Vec<Hint> {
             [view, crate::subagents::stop::hints(app), vec![hints::CLOSE]].concat()
         }
         Item::Prs => artifacts_modal::hints(app),
-        Item::Goal => match &app.goal.goal {
-            Some(goal) => goal_panel::detail_hints(goal),
-            None => vec![hints::CLOSE],
-        },
+        // The goal chip opens the list panel, which draws as its own surface.
+        Item::Goal => vec![hints::CLOSE],
         Item::Loops | Item::Plan | Item::Tasks | Item::Search => vec![hints::CLOSE],
     };
     if scrolls {
@@ -238,23 +226,6 @@ fn hints(app: &App, item: Item, scrolls: bool) -> Vec<Hint> {
         true => hints,
         false => hints::with_expand(hints, expanded),
     }
-}
-
-/// The objective wrapped to `width`, then its token usage, cost and time.
-fn goal_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    let Some(goal) = &app.goal.goal else {
-        return Vec::new();
-    };
-    let text = theme::text(theme::foreground());
-    let mut lines: Vec<Line> = goal_panel::objective_rows(goal, usize::from(width))
-        .into_iter()
-        .map(|row| Line::styled(row, text))
-        .collect();
-    lines.push(Line::styled(
-        format::spent_summary(goal),
-        theme::muted_style(),
-    ));
-    lines
 }
 
 /// The todos in the order the agent wrote them, each wrapped to `width`.

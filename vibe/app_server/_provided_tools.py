@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from functools import partial
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -58,18 +58,21 @@ from vibe.app_server._enter_worktree import (
     run_enter_worktree,
 )
 from vibe.app_server._goal import (
-    CREATE_GOAL_TOOL_DESCRIPTION,
     CREATE_GOAL_TOOL_NAME,
     GET_GOAL_TOOL_DESCRIPTION,
     GET_GOAL_TOOL_NAME,
     GOAL_TOOL_NAMES,
+    GOAL_UNIFIED_TOOL_NAME,
     UPDATE_GOAL_TOOL_DESCRIPTION,
     UPDATE_GOAL_TOOL_NAME,
     CreateGoalArgs,
     GetGoalArgs,
     GoalController,
+    GoalToolArgs,
     GoalToolResult,
     UpdateGoalArgs,
+    create_goal_tool_description,
+    goal_tool_description,
 )
 from vibe.app_server._goal_state import GoalError
 from vibe.app_server._goal_store import GoalStoreError
@@ -207,6 +210,7 @@ from vibe.app_server._unified_scratchpad import (
     run_scratchpad,
     scratchpad_dir,
 )
+from vibe.app_server.models import GoalStatus, GoalTodoItem
 from vibe.app_server.protocol import (
     SessionPeerListResponse,
     SessionPeerMarkSeenResponse,
@@ -235,6 +239,7 @@ from vibe.core.tools.builtins.todo import (
     TodoConfig,
     TodoItem,
     TodoResult,
+    TodoStatus,
     read_todos,
     write_todos,
 )
@@ -312,9 +317,12 @@ VIBE_PROVIDED_TOOL_MODES: dict[str, ToolApprovalMode] = {
     MARK_SESSIONS_SEEN_TOOL_NAME: "ask",
     PIN_SESSIONS_TOOL_NAME: "ask",
     SCRATCHPAD_TOOL_NAME: "allow",
-    # The goal tools touch only the session's own goal, and the user keeps every
-    # lifecycle control, so they never ask.
-    **dict.fromkeys(GOAL_TOOL_NAMES, "allow"),
+    # Goal calls are decided per call: the direct path runs them in
+    # "classify" mode through the bound ToolPolicy, the Session API path
+    # through its resolver branch — both apply the deterministic rules in
+    # _goal_policy (dangerous mutations always ask; starting goal work
+    # follows goals.autonomy; the rest is ungated). ADR 0030.
+    **dict.fromkeys(GOAL_TOOL_NAMES, "classify"),
     # Moving off the user's checkout is the safe direction: never asked about.
     ENTER_WORKTREE_TOOL_NAME: "allow",
     # Only records that the session compacts once its turn ends, as the user's
@@ -367,6 +375,7 @@ def vibe_tool_groups(  # noqa: PLR0913 - independent optional client capabilitie
     cron: bool = True,
     web_fetch: bool = False,
     web_search: bool = False,
+    goal_hints: Literal["off", "default", "strong"] = "default",
 ) -> list[RustToolGroupDefinition]:
     # Todo follows the legacy roster, so a tool switched off in config stays off here
     # too. The scratchpad has no catalogue entry to be filtered out of, so it reads
@@ -549,8 +558,13 @@ def vibe_tool_groups(  # noqa: PLR0913 - independent optional client capabilitie
     if goals:
         for name, description, args in (
             (GET_GOAL_TOOL_NAME, GET_GOAL_TOOL_DESCRIPTION, GetGoalArgs),
-            (CREATE_GOAL_TOOL_NAME, CREATE_GOAL_TOOL_DESCRIPTION, CreateGoalArgs),
+            (
+                CREATE_GOAL_TOOL_NAME,
+                create_goal_tool_description(goal_hints),
+                CreateGoalArgs,
+            ),
             (UPDATE_GOAL_TOOL_NAME, UPDATE_GOAL_TOOL_DESCRIPTION, UpdateGoalArgs),
+            (GOAL_UNIFIED_TOOL_NAME, goal_tool_description(goal_hints), GoalToolArgs),
         ):
             if not _passes_tool_filters(
                 name, enabled=enabled_tools, disabled=disabled_tools
@@ -861,7 +875,7 @@ class VibeProvidedTools:
         # truncated history would let `todo read` return the discarded entries.
         self._todos: dict[str, list[TodoItem]] = {}
 
-    def runner_factory(  # noqa: PLR0913 - one optional hook per tool family, all keyword-only
+    def runner_factory(  # noqa: PLR0913, PLR0915 - one optional hook per tool family
         self,
         storage_root: str | Path,
         *,
@@ -911,7 +925,7 @@ class VibeProvidedTools:
             DETACH_PULL_REQUEST_TOOL_NAME: (detach_pull_request, DetachPullRequestArgs),
         }
 
-        def build(session_id: str) -> ToolRunner:
+        def build(session_id: str) -> ToolRunner:  # noqa: PLR0915 - one branch per tool family
             todos = self._todos.setdefault(session_id, [])
             directory = scratchpad_dir(root, session_id)
 
@@ -1023,6 +1037,35 @@ class VibeProvidedTools:
                                 ),
                             ),
                         )
+                    elif call.tool == TODO_TOOL_NAME and goals is not None:
+                        try:
+                            controller = goals(session_id)
+                            goal = controller.goal
+                        except GoalError:
+                            # Sessions without goal support (subagents) keep
+                            # their own session todo list (ADR 0028).
+                            controller = None
+                            goal = None
+                        if (
+                            controller is not None
+                            and goal is not None
+                            and goal.status is GoalStatus.ACTIVE
+                        ):
+                            result = await _run_goal_todo(
+                                call.arguments,
+                                controller,
+                                call_id=call.invocation_id,
+                                max_todos=max_todos(),
+                            )
+                        else:
+                            result = await _run(
+                                call,
+                                session_id=session_id,
+                                todos=todos,
+                                directory=directory,
+                                max_todos=max_todos(),
+                                web_search=web_search,
+                            )
                     else:
                         result = await _run(
                             call,
@@ -1216,6 +1259,68 @@ def _run_todo(
     result = write_todos(args.todos or [], max_todos=max_todos)
     todos[:] = result.todos
     return result
+
+
+_GOAL_TODO_STATUS: dict[TodoStatus, Literal["pending", "in_progress", "done"]] = {
+    TodoStatus.PENDING: "pending",
+    TodoStatus.IN_PROGRESS: "in_progress",
+    TodoStatus.COMPLETED: "done",
+    # Goal todos know no "cancelled" (ADR 0028): done is the only terminal
+    # state, so a cancelled item is stored as done rather than removed.
+    TodoStatus.CANCELLED: "done",
+}
+
+
+def _as_session_todos(todos: list[GoalTodoItem]) -> list[TodoItem]:
+    return [
+        TodoItem(
+            id=item.id,
+            content=item.title,
+            status=(
+                TodoStatus.COMPLETED
+                if item.status == "done"
+                else TodoStatus(item.status)
+            ),
+        )
+        for item in todos
+    ]
+
+
+async def _run_goal_todo(
+    arguments: object, controller: GoalController, *, call_id: str, max_todos: int
+) -> TodoResult:
+    """Route a todo tool call to the active goal's todo list (ADR 0028).
+
+    Read returns the goal's todos converted to the session todo format. Write
+    replaces the goal's list through the controller's sanctioned mutation --
+    store lock, persist, revision bump, and a published change -- adding items
+    and updating their title or status. Removing items, including clearing the
+    list, is refused: goal todos are contained by the goal, so an item is
+    marked done instead of removed.
+    """
+    args = TodoArgs.model_validate(arguments)
+    goal = controller.goal
+    if args.action == "read":
+        return read_todos(_as_session_todos(goal.todos if goal else []))
+    written = args.todos or []
+    result = write_todos(written, max_todos=max_todos)
+    written_ids = {item.id for item in written}
+    if goal is not None and any(item.id not in written_ids for item in goal.todos):
+        raise ValueError(
+            "Goal todos cannot be removed or cleared while the goal is active. "
+            "Mark the item done instead."
+        )
+    updated = await controller.replace_todos(
+        [
+            GoalTodoItem(
+                id=item.id, title=item.content, status=_GOAL_TODO_STATUS[item.status]
+            )
+            for item in written
+        ],
+        call_id=call_id,
+    )
+    todos = _as_session_todos(updated.todos)
+    return TodoResult(verb=result.verb, todos=todos, total_count=len(todos))
 
 
 def resolved_max_todos(overrides: Mapping[str, Any] | None) -> int:

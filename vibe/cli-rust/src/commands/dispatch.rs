@@ -71,6 +71,14 @@ pub(super) fn run_command(
         "/rename" => rename_session(app, client, value),
         "/loop" => crate::loops::open(app),
         "/goal" => crate::goal::command(app, client, command_args(value)),
+        "/goal:list" | "/goal:manage" => crate::goal::command(app, client, "list"),
+        "/goal:next" | "/goal:next:last" => {
+            crate::goal::queue_next_last(app, client, command_args(value))
+        }
+        "/goal:next:front" => crate::goal::queue_next_front(app, client, command_args(value)),
+        "/goal:replace" => crate::goal::replace_goal(app, client, command_args(value)),
+        "/goal:pause:next" => crate::goal::pause_next(app, client),
+        "/goal:verify" => crate::goal::verify(app, client),
         "/pr" if app.artifacts_modal.enabled => crate::artifacts_modal::show(app, client),
         "/pr" => ui::notice::show_sticky(
             app,

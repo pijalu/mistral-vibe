@@ -1737,6 +1737,19 @@ def loops_updated(loops: Sequence[dict[str, Any]]) -> AppServerEvent:
     )
 
 
+def goal_queue_updated(goals: Sequence[dict[str, Any]]) -> AppServerEvent:
+    """Build the `session/updated` a goal queue mutation sends with the queue."""
+    return _event(
+        "session/updated",
+        {
+            "eventId": 0,
+            "sessionId": SESSION_ID,
+            "emittedAt": _TIMESTAMP,
+            "patch": [{"op": "replace", "path": "/goalQueue", "value": list(goals)}],
+        },
+    )
+
+
 def worktree_failed(name: str, message: str) -> AppServerEvent:
     """Build the pushed failed session-start worktree entry.
 
@@ -1887,6 +1900,15 @@ def goal(
     cost: dict[str, Any] | None = None,
     cost_budget_usd: float | None = None,
     reached_budget: str | None = None,
+    name: str | None = None,
+    completion_criterion: str | None = None,
+    todos: list[dict[str, Any]] | None = None,
+    terminal_expectation: str | None = None,
+    pause_after_complete: bool = False,
+    verify_command: str | None = None,
+    verify_timeout_ms: int | None = None,
+    verify_disabled: bool = False,
+    last_verify: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a `PublicGoal` as `session/updated` and session reads carry it; `cost`, its budget and the reached budget only when given."""
     value: dict[str, Any] = {
@@ -1901,6 +1923,8 @@ def goal(
         "timeUsedSeconds": time_used_seconds,
         "createdAt": _TIMESTAMP,
         "updatedAt": _TIMESTAMP,
+        "pauseAfterComplete": pause_after_complete,
+        "verifyDisabled": verify_disabled,
     }
     if cost is not None:
         value["cost"] = cost
@@ -1908,6 +1932,48 @@ def goal(
         value["costBudgetUsd"] = cost_budget_usd
     if reached_budget is not None:
         value["reachedBudget"] = reached_budget
+    if name is not None:
+        value["name"] = name
+    if completion_criterion is not None:
+        value["completionCriterion"] = completion_criterion
+    if todos is not None:
+        value["todos"] = todos
+    if terminal_expectation is not None:
+        value["terminalExpectation"] = terminal_expectation
+    if verify_command is not None:
+        value["verifyCommand"] = verify_command
+    if verify_timeout_ms is not None:
+        value["verifyTimeoutMs"] = verify_timeout_ms
+    if last_verify is not None:
+        value["lastVerify"] = last_verify
+    return value
+
+
+def upcoming_goal(
+    objective: str,
+    *,
+    id: str = "upcoming-1",
+    name: str | None = None,
+    token_budget: int | None = None,
+    cost_budget_usd: float | None = None,
+    handover: str | None = None,
+) -> dict[str, Any]:
+    """Build an `UpcomingGoal` for `goal/queue/list` responses."""
+    value: dict[str, Any] = {
+        "id": id,
+        "objective": objective,
+        "freshContext": False,
+        "createdAtMs": _TIMESTAMP,
+        "updatedAtMs": _TIMESTAMP,
+    }
+    if name is not None:
+        value["name"] = name
+    if token_budget is not None:
+        value["tokenBudget"] = token_budget
+    if cost_budget_usd is not None:
+        value["costBudgetUsd"] = cost_budget_usd
+    if handover is not None:
+        value["handover"] = handover
     return value
 
 

@@ -9,7 +9,7 @@ use super::tab_cells::cells;
 use super::{hint_line, theme};
 use crate::app::App;
 use crate::goal::edit::{Focus, OBJECTIVE_ROWS};
-use crate::goal::{EditForm, Panel};
+use crate::goal::{Back, EditForm, Panel};
 use crate::hints::{action, key, Hint};
 
 const BUDGET_PLACEHOLDER: &str = "No limit (e.g. 200k, 1.5m)";
@@ -23,6 +23,14 @@ fn form(app: &mut App) -> Option<&mut EditForm> {
     }
 }
 
+/// The edit form's back target; Esc returns there (Close means the panel closes).
+fn edit_back(app: &App) -> Back {
+    match &app.goal.panel {
+        Some(Panel::Edit { back, .. }) => *back,
+        _ => Back::Close,
+    }
+}
+
 pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(6).max(1);
     let Some(form) = form(app) else {
@@ -30,29 +38,27 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     };
     form.width = width;
     let rows = (form.layout().height() as usize).clamp(1, OBJECTIVE_ROWS) as u16;
-    let nested = matches!(app.goal.panel, Some(Panel::Edit { nested: true, .. }));
-    let extra = hint_line::extra(&footer(nested), area.width);
+    let extra = hint_line::extra(&footer(edit_back(app)), area.width);
     let kind = super::bottom_app::Kind::Goal;
-    super::bottom_app::draw(app, f, area, rows + 11 + extra, kind, draw_box);
+    super::bottom_app::draw(app, f, area, rows + 13 + extra, kind, draw_box);
 }
 
-fn footer(nested: bool) -> [Hint; 4] {
-    let back = if nested {
-        crate::hints::BACK
-    } else {
-        crate::hints::CANCEL
+fn footer(back: Back) -> [Hint; 4] {
+    let back_hint = match back {
+        Back::Close => crate::hints::CANCEL,
+        _ => crate::hints::BACK,
     };
     [
         (key::TAB, action::SWITCH_FIELD),
         (key::ENTER, action::SAVE),
         (key::CTRL_J, action::NEWLINE),
-        back,
+        back_hint,
     ]
 }
 
 fn draw_box(app: &mut App, f: &mut Frame, area: Rect) {
     let cursor_on = app.view.cursor_on;
-    let nested = matches!(app.goal.panel, Some(Panel::Edit { nested: true, .. }));
+    let hints = footer(edit_back(app));
     let Some(form) = form(app) else {
         return;
     };
@@ -61,7 +67,6 @@ fn draw_box(app: &mut App, f: &mut Frame, area: Rect) {
     };
     let label = theme::muted_style();
     let x = content.x + 2;
-    let hints = footer(nested);
     let body = body(content, &hints);
     put_line(f, body, content.y + 1, Line::styled("Objective", label));
     let rows = (form.layout().height() as usize).clamp(1, OBJECTIVE_ROWS);
@@ -96,14 +101,61 @@ fn draw_box(app: &mut App, f: &mut Frame, area: Rect) {
         }
         y += 2;
     }
+    fresh_context_row(
+        f,
+        body,
+        content,
+        y,
+        form.focus == Focus::FreshContext,
+        form.fresh_context,
+    );
+    y += 2;
     if let Some(error) = form.error {
         put_line(f, body, y, Line::styled(error, theme::text(theme::error())));
     }
     super::goal_panel::draw_hints(f, content, &hints);
 }
 
+/// The fresh-context toggle row: a label, then a `[x]`/`[ ]` value line.
+pub(super) fn fresh_context_row(
+    f: &mut Frame,
+    body: Rect,
+    content: Rect,
+    y: u16,
+    focused: bool,
+    fresh_context: bool,
+) {
+    put_line(
+        f,
+        body,
+        y,
+        Line::styled("Fresh context", theme::muted_style()),
+    );
+    let row = Rect::new(content.x + 2, y + 1, content.width.saturating_sub(2), 1);
+    if row.y >= body.bottom() {
+        return;
+    }
+    bar(f, content.x, row.y, focused);
+    let (mark, text) = match fresh_context {
+        true => ("[x]", "yes — clean context: objective + handover only"),
+        false => ("[ ]", "no — full conversation"),
+    };
+    let toggle_hint = if focused { "  (space toggles)" } else { "" };
+    let style = if focused {
+        theme::text(theme::foreground())
+    } else {
+        theme::muted_style()
+    };
+    put_line(
+        f,
+        body,
+        row.y,
+        Line::styled(format!("{mark} {text}{toggle_hint}"), style),
+    );
+}
+
 /// The focus bar left of a field.
-fn bar(f: &mut Frame, x: u16, y: u16, focused: bool) {
+pub(super) fn bar(f: &mut Frame, x: u16, y: u16, focused: bool) {
     let color = if focused {
         theme::primary()
     } else {

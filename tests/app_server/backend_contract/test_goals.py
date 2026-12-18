@@ -4,10 +4,12 @@ import asyncio
 from collections.abc import Callable
 import json
 from pathlib import Path
+import tomllib
 
 import httpx
 import pytest
 import respx
+import tomli_w
 
 from tests.app_server.backend_contract.conftest import (
     BackendContractConnection,
@@ -17,9 +19,13 @@ from vibe.app_server._goal_notice_store import read_stored_goal_notices
 from vibe.app_server._process_services import ProcessServices
 from vibe.app_server._session_projection import HISTORY_PAGE_WINDOW
 from vibe.app_server.models import (
+    CancelledCallbackState,
+    FailedEffectState,
     GoalNoticeDetail,
     GoalStatus,
     GoalStatusReason,
+    PublicCallbackEntry,
+    PublicEffectEntry,
     PublicMessageEntry,
     PublicNoticeEntry,
     PublicTurnStatus,
@@ -37,6 +43,27 @@ async def _wait_for_goal(session: AppServerSession, *, present: bool) -> None:
     async with asyncio.timeout(3):
         while (session.state.session.goal is not None) != present:
             await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+def backend_contract_persistent_config(config_dir: Path, tmp_path: Path) -> None:
+    """The persistent config with ``goals.autonomy = "auto"``.
+
+    Shadows the conftest fixture for this module: these tests exercise the
+    goal lifecycle (creation, completion, rewind), not the model-start gate,
+    whose rules are covered in tests/app_server/test_goal_policy.py and
+    tests/app_server/test_unified_permissions.py. With the default ``ask``
+    autonomy a model start op is denied here — the persistent connection
+    offers no approval responder — which would break the scripted flows.
+    """
+    config_file = config_dir / "config.toml"
+    config = tomllib.loads(config_file.read_text(encoding="utf-8"))
+    config["session_logging"] = {
+        "enabled": True,
+        "save_dir": str(tmp_path / "sessions"),
+    }
+    config["goals"] = {"autonomy": "auto"}
+    config_file.write_text(tomli_w.dumps(config), encoding="utf-8")
 
 
 @pytest.mark.asyncio
@@ -732,7 +759,13 @@ async def test_a_rewind_to_the_start_of_a_goal_keeps_the_turns_before_it(
             backend_contract_mistral_response("Step one."),
             backend_contract_mistral_response(
                 "",
-                tool_calls=[_tool_call("goal-1", "update_goal", {"status": "paused"})],
+                tool_calls=[
+                    _tool_call(
+                        "goal-1",
+                        "update_goal",
+                        {"status": "paused", "reason": "User requested pause"},
+                    )
+                ],
             ),
             backend_contract_mistral_response("Paused."),
         ]
@@ -1051,7 +1084,13 @@ async def test_a_fork_after_goal_turns_shows_none_of_their_hidden_messages(
         side_effect=[
             backend_contract_mistral_response(
                 "",
-                tool_calls=[_tool_call("goal-1", "update_goal", {"status": "paused"})],
+                tool_calls=[
+                    _tool_call(
+                        "goal-1",
+                        "update_goal",
+                        {"status": "paused", "reason": "User requested pause"},
+                    )
+                ],
             ),
             backend_contract_mistral_response("Paused."),
         ]
@@ -1127,7 +1166,13 @@ async def test_a_rewind_to_a_goal_set_before_a_message_goes_back_to_before_it(
         side_effect=[
             backend_contract_mistral_response(
                 "",
-                tool_calls=[_tool_call("goal-1", "update_goal", {"status": "paused"})],
+                tool_calls=[
+                    _tool_call(
+                        "goal-1",
+                        "update_goal",
+                        {"status": "paused", "reason": "User requested pause"},
+                    )
+                ],
             ),
             backend_contract_mistral_response("Paused."),
         ]
@@ -1181,7 +1226,13 @@ async def test_a_goal_the_model_set_is_undone_by_a_rewind_to_the_message_asking_
             backend_contract_mistral_response("Goal created."),
             backend_contract_mistral_response(
                 "",
-                tool_calls=[_tool_call("goal-2", "update_goal", {"status": "paused"})],
+                tool_calls=[
+                    _tool_call(
+                        "goal-2",
+                        "update_goal",
+                        {"status": "paused", "reason": "User requested pause"},
+                    )
+                ],
             ),
             backend_contract_mistral_response("Paused."),
         ]
@@ -1267,7 +1318,13 @@ async def test_a_rewind_to_a_goal_the_user_set_after_one_the_model_set_keeps_the
         side_effect=[
             backend_contract_mistral_response(
                 "",
-                tool_calls=[_tool_call("goal-3", "update_goal", {"status": "paused"})],
+                tool_calls=[
+                    _tool_call(
+                        "goal-3",
+                        "update_goal",
+                        {"status": "paused", "reason": "User requested pause"},
+                    )
+                ],
             ),
             backend_contract_mistral_response("Paused."),
         ]
@@ -1450,3 +1507,59 @@ async def test_a_failed_goal_turn_blocks_the_goal_and_starts_no_continuation(
     assert "image dimensions exceed" in blocked.message
     assert "/rewind" in blocked.message
     assert "Two steps" not in blocked.message
+
+
+@pytest.mark.both_paths
+@pytest.mark.asyncio
+async def test_a_model_start_op_fails_closed_without_an_approver_by_default(
+    backend_contract_mistral_api: respx.Route,
+    backend_contract_mistral_response: Callable[..., httpx.Response],
+    process_services: ProcessServices,
+) -> None:
+    """*Prepare*: The default config (goals.autonomy = "ask") and a client
+    without approval callbacks.
+    *Do*: The model calls create_goal.
+    *Assert*: The call fails closed with tool_denied, the approval callback is
+    cancelled for lack of client support, and no goal is set — on both paths.
+    """
+    connection = await connect_backend_contract_host(
+        session_options=SessionOptions(),
+        capabilities=ClientCapabilities(),
+        process_services=process_services,
+    )
+    try:
+        session = await connection.host.open_session()
+        backend_contract_mistral_api.mock(
+            side_effect=[
+                backend_contract_mistral_response(
+                    "",
+                    tool_calls=[
+                        _tool_call(
+                            "goal-1", "create_goal", {"objective": "Write a.txt"}
+                        )
+                    ],
+                ),
+                backend_contract_mistral_response("Could not set the goal."),
+            ]
+        )
+
+        # Do
+        _ = [event async for event in session.act("Set yourself a goal: write a.txt")]
+
+        # Assert
+        assert session.state.session.goal is None
+        [effect] = [
+            entry
+            for entry in session.history
+            if isinstance(entry, PublicEffectEntry)
+            and entry.detail.tool_name == "vibe.create_goal"
+        ]
+        assert isinstance(effect.state, FailedEffectState)
+        assert effect.state.error.code == "tool_denied"
+        [callback] = [
+            entry for entry in session.history if isinstance(entry, PublicCallbackEntry)
+        ]
+        assert isinstance(callback.state, CancelledCallbackState)
+        assert "does not support approval callbacks" in callback.state.reason
+    finally:
+        await connection.host.close()

@@ -531,6 +531,8 @@ def _mock_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     This keeps platform-specific system prompt generation consistent on the
     Linux CI runners and macOS dev machines. On Windows the real platform
     stays, so the suite exercises the Windows branches there (DSK-1495).
+    On darwin the pin also aliases the clock constants the harness's linux
+    branches read but darwin lacks, so real model turns keep working.
     """
     if _HOST_PLATFORM == "win32":
         return

@@ -2,23 +2,36 @@
 
 use std::sync::Arc;
 
-use serde::Deserialize;
-use serde_json::{json, Value};
-
 use crate::app::{App, Severity};
+use crate::focus::Focus;
 use crate::option_list::{OptionList, SingleAction};
-use crate::server::{Client, GoalSetParams, GoalStatus, PublicGoal};
-use crate::terminal_notifier::NotificationContext;
+use crate::server::{Client, GoalSetParams, GoalStatus, PublicGoal, UpcomingGoal};
 
+pub mod confirm;
 pub mod edit;
+pub mod event;
 pub mod format;
 mod keys;
+pub mod list;
 mod notice;
+pub mod queue;
+pub mod queue_edit;
+pub mod refresh;
 pub mod request;
+pub mod tracking;
 
+pub use confirm::{choose, step, Back, Confirm, ConfirmKind};
 pub use edit::EditForm;
-pub use keys::{handle_key, handle_prompt_key, is_prompt_key, paste, window_key};
-pub use request::{apply_event, Event};
+pub use event::Event;
+pub use keys::{handle_key, handle_prompt_key, is_prompt_key, paste};
+pub use list::ListState;
+pub use queue::{queue_next_front, queue_next_last};
+pub use queue_edit::QueueEditForm;
+pub use request::apply_event;
+pub use tracking::{
+    adopt, queue_count, quiet_turn_end, starting, status, sync_running_turn, track_patch,
+    track_queue_patch, turn_started,
+};
 
 pub const NO_GOAL: &str = "No goal set. Use /goal <objective>.";
 
@@ -26,9 +39,13 @@ pub const NO_GOAL: &str = "No goal set. Use /goal <objective>.";
 #[derive(Default)]
 pub struct State {
     pub goal: Option<PublicGoal>,
+    /// Queued goals waiting to become active, from the last queue response or refresh.
+    pub queue: Vec<UpcomingGoal>,
     pub panel: Option<Panel>,
-    /// The confirmation's two options.
+    /// The confirmation's option list.
     pub list: OptionList<SingleAction>,
+    /// The unified goal list's selection state.
+    pub list_state: ListState,
     /// Offered once when an attach finds a goal the closed session suspended.
     pub resume_prompt: bool,
     /// A goal notification fired since the current turn started.
@@ -39,166 +56,64 @@ pub struct State {
     user_turn: bool,
 }
 
-/// The goal bottom app; `nested` panels go back to the detail panel on Esc.
+/// The goal bottom app; a panel opened from the list goes back to it on Esc.
 pub enum Panel {
+    /// The active goal's detail, opened top-level: Esc closes.
     Detail,
-    Edit { form: Box<EditForm>, nested: bool },
+    /// The active goal's detail, opened from the list: Esc returns to the list.
+    ListDetail,
+    Edit {
+        form: Box<EditForm>,
+        back: Back,
+    },
+    /// A queued goal's edit form; Esc returns to the list.
+    QueueEdit {
+        form: Box<QueueEditForm>,
+    },
+    /// A queued goal's reduced detail; Esc returns to the list.
+    QueuedDetail {
+        goal_id: String,
+    },
     Confirm(Confirm),
+    /// The unified goal list: the active goal and every queued goal.
+    GoalList,
 }
 
-/// `goal_id` is the goal the confirmation opened on, so a goal that changed meanwhile is not touched.
-pub struct Confirm {
-    pub kind: ConfirmKind,
-    pub goal_id: String,
-    pub nested: bool,
+/// Open the goal list pane, re-pulling the queue first; the rail's goal chip and
+/// `/goal list` share this one entry.
+pub fn open_list(app: &mut App, client: &Arc<Client>) {
+    request::queue_list(app, client, false);
+    list::open(app);
 }
 
-pub enum ConfirmKind {
-    Replace(String),
-    Clear,
+/// Whether Ctrl+C closes the goal panel: a read-only view the keyboard is on, which hides the composer like a rail window.
+pub fn closes_panel(app: &App) -> bool {
+    app.focus() == Focus::Goal && read_only_panel(app)
 }
 
-impl ConfirmKind {
-    /// `(title, question, action)` the confirmation shows.
-    pub fn text(&self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Replace(_) => (
-                "Replace goal",
-                "Replace the current goal? Its progress is lost.",
-                "Replace",
-            ),
-            Self::Clear => (
-                "Clear goal",
-                "Clear the goal? Its progress is lost.",
-                "Clear",
-            ),
-        }
+/// Close a read-only goal panel; false for a form or a confirm, which keep their own keys.
+pub fn close_panel(app: &mut App) -> bool {
+    if !read_only_panel(app) {
+        return false;
     }
-
-    /// The option labels, the action first.
-    pub fn options(&self) -> [&'static str; 2] {
-        [self.text().2, "Cancel"]
-    }
+    app.goal.panel = None;
+    true
 }
 
-/// Adopt the goal of a session state; `attached` offers the resume choice for a suspended goal.
-pub fn adopt(app: &mut App, goal: Option<Box<PublicGoal>>, attached: bool) {
-    let goal = goal.map(|goal| *goal);
-    let suspended = goal.as_ref().is_some_and(PublicGoal::suspended);
-    app.goal.resume_prompt = suspended && (attached || app.goal.resume_prompt);
-    if goal.is_none() {
-        app.goal.panel = None;
-    }
-    app.goal.goal = goal;
+fn read_only_panel(app: &App) -> bool {
+    matches!(
+        app.goal.panel,
+        Some(Panel::GoalList | Panel::Detail | Panel::ListDetail | Panel::QueuedDetail { .. })
+    )
 }
 
-/// Apply the `/goal` ops of a `session/updated` patch for the current session.
-pub fn track_patch(app: &mut App, params: &Value) {
-    let other = params["sessionId"].as_str();
-    if other.is_some_and(|id| {
-        app.session
-            .session_id
-            .as_deref()
-            .is_some_and(|own| own != id)
-    }) {
-        return;
-    }
-    let ops: Vec<Value> = params["patch"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|op| {
-            op["path"]
-                .as_str()
-                .is_some_and(|path| path == "/goal" || path.starts_with("/goal/"))
-        })
-        .cloned()
-        .collect();
-    if ops.is_empty() {
-        return;
-    }
-    let mut doc = match &app.goal.goal {
-        Some(goal) => json!({ "goal": goal }),
-        None => json!({}),
-    };
-    crate::transcript::apply_json_patch(&mut doc, &ops);
-    let goal = doc
-        .get("goal")
-        .and_then(|v| PublicGoal::deserialize(v).ok())
-        .map(Box::new);
-    let previous = app.goal.goal.as_ref().map(|goal| goal.status);
-    adopt(app, goal, false);
-    notify_transition(app, previous);
-}
-
-/// A goal that stopped on its own tells the user, like a finished turn.
-fn notify_transition(app: &mut App, previous: Option<GoalStatus>) {
-    let Some(goal) = app.goal.goal.as_ref() else {
-        return;
-    };
-    let status = goal.status;
-    if previous == Some(status) {
-        return;
-    }
-    let message = match status {
-        GoalStatus::Complete => "Goal complete",
-        GoalStatus::Blocked => "Goal blocked",
-        GoalStatus::BudgetLimited => format::stop_message(goal.reached_budget),
-        GoalStatus::UsageLimited => "Goal stopped: usage limit",
-        _ => return,
-    };
-    app.goal.notified = true;
-    let context = NotificationContext::Goal {
-        message,
-        complete: status == GoalStatus::Complete,
-    };
-    app.terminal_notifier.notify(context, crate::clock::now());
-}
-
-/// Turn `turn_id` starts; `user_turn` when it runs a prompt the user sent (it
-/// has a queue item), as opposed to a goal continuation the server started.
-pub fn turn_started(app: &mut App, turn_id: Option<String>, user_turn: bool) {
-    let session = app.session.session_id.clone();
-    running(app, session, turn_id);
-    app.goal.user_turn = user_turn;
-}
-
-/// Re-read the running turn and whether it is the user's from the turns of
-/// `session_id`'s state, so a snapshot, reconnect or session switch does not
-/// keep flags that belong to another turn or session.
-pub fn sync_running_turn(app: &mut App, session_id: &str, turns: Option<&[Value]>) {
-    let turn = turns
-        .unwrap_or_default()
-        .iter()
-        .find(|turn| turn["status"].as_str() == Some("in_progress"));
-    let turn_id = turn.and_then(|turn| turn["id"].as_str()).map(str::to_owned);
-    running(app, Some(session_id.to_owned()), turn_id);
-    app.goal.user_turn = turn.is_some_and(|turn| turn["queueItemId"].as_str().is_some());
-}
-
-/// A notification fired for another turn or session must not silence this one.
-fn running(app: &mut App, session: Option<String>, turn_id: Option<String>) {
-    let running = (session, turn_id);
-    if app.goal.running != running {
-        app.goal.notified = false;
-        app.goal.running = running;
-    }
-}
-
-/// Whether a finished turn stays silent: a continuation of a goal that keeps
-/// working, or a turn whose goal already notified. The user's own prompts
-/// always tell them their answer landed.
-pub fn quiet_turn_end(app: &App) -> bool {
-    app.goal.notified || (!app.goal.user_turn && status(app) == Some(GoalStatus::Active))
-}
-
-pub fn status(app: &App) -> Option<GoalStatus> {
-    app.goal.goal.as_ref().map(|goal| goal.status)
-}
-
-/// Run `/goal [<objective>|edit|pause|resume|clear]`.
+/// Run `/goal [<objective>|edit|pause|resume|clear|list]`.
 pub fn command(app: &mut App, client: &Arc<Client>, args: &str) {
     let word = args.to_ascii_lowercase();
+    if word == "list" {
+        open_list(app, client);
+        return;
+    }
     if args.is_empty() || matches!(word.as_str(), "edit" | "pause" | "resume" | "clear") {
         let Some(goal) = app.goal.goal.clone() else {
             crate::ui::notice::show_sticky(app, Severity::Information, NO_GOAL);
@@ -206,48 +121,41 @@ pub fn command(app: &mut App, client: &Arc<Client>, args: &str) {
         };
         match word.as_str() {
             "" => app.goal.panel = Some(Panel::Detail),
-            "edit" => open_edit(app, &goal, false),
-            "pause" => set_status(app, client, "paused"),
-            "resume" => set_status(app, client, "active"),
-            _ => clear(app, client, &goal, false),
+            "edit" => open_edit(app, &goal, Back::Close),
+            "pause" => set_status(app, client, goal.goal_id.clone(), "paused"),
+            "resume" => set_status(app, client, goal.goal_id.clone(), "active"),
+            _ => clear(app, client, &goal, Back::Close),
         }
         return;
     }
     match app.goal.goal.clone() {
-        None => request::set(app, client, objective_params(None, args)),
-        Some(goal) if goal.status == GoalStatus::Complete => {
-            request::set(app, client, objective_params(Some(goal.goal_id), args))
-        }
-        Some(goal) => confirm(
+        None => request::set(app, client, request::objective_params(None, args)),
+        Some(goal) if goal.status == GoalStatus::Complete => request::set(
             app,
-            ConfirmKind::Replace(args.to_owned()),
+            client,
+            request::objective_params(Some(goal.goal_id), args),
+        ),
+        Some(goal) => confirm::confirm(
+            app,
+            ConfirmKind::GoalActive(args.to_owned()),
             goal.goal_id,
-            false,
+            Back::Close,
         ),
     }
 }
 
-/// A new goal; `replacing` names the goal it replaces.
-fn objective_params(replacing: Option<String>, objective: &str) -> GoalSetParams {
-    GoalSetParams {
-        replace: replacing.is_some(),
-        expected_goal_id: replacing,
-        objective: Some(objective.to_owned()),
-        ..Default::default()
-    }
-}
-
-fn set_status(app: &mut App, client: &Arc<Client>, status: &'static str) {
+fn set_status(app: &mut App, client: &Arc<Client>, goal_id: String, status: &'static str) {
     let params = GoalSetParams {
+        expected_goal_id: Some(goal_id),
         status: Some(status),
         ..Default::default()
     };
     request::set(app, client, params);
 }
 
-fn open_edit(app: &mut App, goal: &PublicGoal, nested: bool) {
+fn open_edit(app: &mut App, goal: &PublicGoal, back: Back) {
     let form = Box::new(EditForm::new(goal, cost_budget_available(app)));
-    app.goal.panel = Some(Panel::Edit { form, nested });
+    app.goal.panel = Some(Panel::Edit { form, back });
 }
 
 /// Whether the session's model has configured prices, so the server can enforce a cost budget.
@@ -258,44 +166,69 @@ fn cost_budget_available(app: &App) -> bool {
 }
 
 /// Clear at once a goal that is done; otherwise confirm first.
-fn clear(app: &mut App, client: &Arc<Client>, goal: &PublicGoal, nested: bool) {
+fn clear(app: &mut App, client: &Arc<Client>, goal: &PublicGoal, back: Back) {
     if goal.status == GoalStatus::Complete {
         app.goal.panel = None;
         request::clear(app, client, goal.goal_id.clone());
         return;
     }
-    confirm(app, ConfirmKind::Clear, goal.goal_id.clone(), nested);
+    confirm::confirm(app, ConfirmKind::Clear, goal.goal_id.clone(), back);
 }
 
-/// Move the confirmation's highlight, wrapping.
-pub fn step(app: &mut App, down: bool) {
-    app.goal.list.step(down, 2, true, |_| true);
-}
-
-fn confirm(app: &mut App, kind: ConfirmKind, goal_id: String, nested: bool) {
-    app.goal.list = OptionList::new(0);
-    let confirm = Confirm {
-        kind,
-        goal_id,
-        nested,
-    };
-    app.goal.panel = Some(Panel::Confirm(confirm));
-}
-
-/// Enter or a click on the confirmation: run its action, or go back on Cancel.
-pub fn choose(app: &mut App, client: &Arc<Client>) {
-    let Some(Panel::Confirm(confirm)) = app.goal.panel.take() else {
-        return;
-    };
-    if app.goal.list.selected() != 0 {
-        app.goal.panel = confirm.nested.then_some(Panel::Detail);
+/// Run `/goal:replace <objective>`: replace the current goal.
+pub fn replace_goal(app: &mut App, client: &Arc<Client>, args: &str) {
+    let objective = args.trim();
+    if objective.is_empty() {
+        crate::ui::notice::show_sticky(
+            app,
+            Severity::Information,
+            "Usage: /goal:replace <objective>",
+        );
         return;
     }
-    let goal_id = confirm.goal_id;
-    match confirm.kind {
-        ConfirmKind::Replace(objective) => {
-            request::set(app, client, objective_params(Some(goal_id), &objective))
-        }
-        ConfirmKind::Clear => request::clear(app, client, goal_id),
+    match app.goal.goal.clone() {
+        None => request::set(app, client, request::objective_params(None, objective)),
+        Some(goal) => confirm::confirm(
+            app,
+            ConfirmKind::Replace(objective.to_owned()),
+            goal.goal_id,
+            Back::Close,
+        ),
+    }
+}
+
+/// Run `/goal:pause:next`: arm pause-after-complete so the queued successor
+/// promotes PAUSED instead of auto-starting.
+pub fn pause_next(app: &mut App, client: &Arc<Client>) {
+    let Some(goal) = app.goal.goal.clone() else {
+        crate::ui::notice::show_sticky(app, Severity::Information, NO_GOAL);
+        return;
+    };
+    request::set_pause_after_complete(app, client, goal.goal_id, true);
+}
+
+/// Run `/goal:verify`: run the current goal's verify command on demand.
+pub fn verify(app: &mut App, client: &Arc<Client>) {
+    let Some(goal) = app.goal.goal.clone() else {
+        crate::ui::notice::show_sticky(app, Severity::Information, NO_GOAL);
+        return;
+    };
+    if goal.verify_command.is_none() {
+        crate::ui::notice::show_sticky(
+            app,
+            Severity::Information,
+            "No verify command on this goal. Add one with /goal edit.",
+        );
+        return;
+    }
+    request::queue_verify(app, client, goal.goal_id);
+}
+
+/// Toggle the verify command on the goal: disabling asks first, re-enabling is direct.
+pub fn toggle_verify(app: &mut App, client: &Arc<Client>, goal: &PublicGoal, back: Back) {
+    if goal.verify_disabled {
+        request::set_verify_disabled(app, client, goal.goal_id.clone(), false);
+    } else {
+        confirm::confirm(app, ConfirmKind::DisableVerify, goal.goal_id.clone(), back);
     }
 }

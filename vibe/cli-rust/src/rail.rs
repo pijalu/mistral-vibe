@@ -69,9 +69,9 @@ pub struct Rail {
     /// Items the latest frame had no room for; the keyboard skips them too.
     pub hidden: Vec<Item>,
     pub area: ratatui::layout::Rect,
-    /// The open window of the tasks, PR, goal or plan item; the subagent list has its own focus.
+    /// The open window of the tasks, PR or plan item; the subagent list has its own focus.
     pub window: Option<Item>,
-    /// Where the goal or plan text starts; the frame resolves it, wrap width known.
+    /// Where the plan text starts; the frame resolves it, wrap width known.
     pub scroll: Scroll,
     /// The row the last frame started at, and the largest it allowed.
     pub scroll_top: usize,
@@ -90,7 +90,7 @@ pub fn expanded(app: &App) -> bool {
     app.rail.expanded && app.subagents.viewed_subagent_id.is_none()
 }
 
-/// The open tasks, PR, goal or plan window, while its item is still on the rail; a task's output stays after its task ended.
+/// The open tasks, PR or plan window, while its item is still on the rail; a task's output stays after its task ended.
 pub fn window(app: &App) -> Option<Item> {
     let output = app.tasks_panel.shown().is_some();
     app.rail
@@ -198,6 +198,10 @@ pub fn open(app: &mut App, client: &Arc<Client>, item: Item) {
     }
     app.rail.window = None;
     app.tasks_panel.close_output();
+    if item != Item::Goal {
+        // Another item's surface dismisses the goal list, as it dismisses the rest.
+        crate::goal::close_panel(app);
+    }
     if item != Item::Loops {
         crate::loops::close(app);
     }
@@ -212,7 +216,7 @@ pub fn open(app: &mut App, client: &Arc<Client>, item: Item) {
             app.rail.window = Some(item);
         }
         Item::Prs => crate::artifacts_modal::open(app, client),
-        Item::Goal => window::show_text(app, item, Scroll::Row(0)),
+        Item::Goal => crate::goal::open_list(app, client),
         Item::Plan => window::show_text(app, item, Scroll::Current),
         Item::Search => crate::transcript_search::open(app),
     }
@@ -236,9 +240,20 @@ pub fn hovered(app: &App) -> Option<Item> {
     item_at(app, column, row)
 }
 
-/// A click on a painted item opens it, or closes its open window; either way the keyboard goes back to the prompt.
+/// A click on a painted item opens it, or closes its open surface; either way the keyboard goes back to the prompt.
 pub fn click(app: &mut App, client: &Arc<Client>, column: u16, row: u16) {
     if let Some(item) = item_at(app, column, row) {
+        // A second click on the goal chip closes the list pane it opened; a form or confirm keeps the box.
+        if item == Item::Goal && app.goal.panel.is_some() {
+            if crate::goal::close_panel(app) {
+                leave(app);
+                used::mark_used(app);
+            }
+            return;
+        }
+        if !leave_box(app, client) {
+            return;
+        }
         leave(app);
         used::mark_used(app);
         // A second click on the open window's chip closes it.
@@ -273,7 +288,7 @@ pub fn window_open(app: &App) -> bool {
     open_item(app).is_some()
 }
 
-/// The item whose window is open: the loop manager, the tasks, PR, goal or plan window, or the subagent list and child view.
+/// The item whose window is open: the loop manager, the tasks, PR or plan window, or the subagent list and child view.
 pub fn open_item(app: &App) -> Option<Item> {
     let list = app.subagents.list.focused || app.subagents.viewed_subagent_id.is_some();
     let loops = loops_open(app).then_some(Item::Loops);

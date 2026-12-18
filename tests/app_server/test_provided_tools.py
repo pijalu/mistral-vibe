@@ -49,6 +49,8 @@ from vibe.app_server._cron import (
     cron_input_schema,
     cron_operation,
 )
+from vibe.app_server._goal import GoalChange, GoalController
+from vibe.app_server._goal_store import UnifiedGoalStore
 from vibe.app_server._loop_schedule import ScheduledLoopSchedule
 from vibe.app_server._pr_archive_on_merge import (
     SET_PR_ARCHIVE_ON_MERGE_TOOL_NAME,
@@ -107,6 +109,7 @@ from vibe.app_server._unified_scheduled_loops import (
     UnifiedScheduledLoops,
 )
 from vibe.app_server._unified_scratchpad import SCRATCHPAD_TOOL_NAME, scratchpad_dir
+from vibe.app_server.models import GoalStatus, GoalTodoItem, PublicGoal
 from vibe.app_server.protocol import (
     SessionSpawnCheckout,
     SessionSpawnDirectory,
@@ -118,7 +121,7 @@ from vibe.app_server.protocol import (
 from vibe.core.config.harness_files import HarnessFilesManager
 from vibe.core.loop import MAX_LOOPS_PER_SESSION, LoopError
 from vibe.core.tools.base import ToolPermission
-from vibe.core.tools.builtins.todo import TodoConfig
+from vibe.core.tools.builtins.todo import TodoConfig, TodoStatus
 from vibe.core.tools.manager import ToolManager
 from vibe.core.tools.permissions import PermissionStore
 from vibe.utils import AgentEntrypoint
@@ -136,6 +139,7 @@ def _executor(
     session_spawner: SessionSpawner | None = None,
     session_origin: SessionOriginResolver | None = None,
     loop_anchor_of: Callable[[str], str | None] | None = None,
+    goals: Callable[[str], GoalController] | None = None,
 ) -> _Executor:
     holder = tools if tools is not None else VibeProvidedTools()
 
@@ -152,6 +156,7 @@ def _executor(
             session_origin=session_origin or _parent_in_a_managed_worktree,
             session_hosts=NO_SESSION_HOSTS,
             loop_anchor_of=loop_anchor_of,
+            goals=goals,
         )
     )(session_id)
 
@@ -724,6 +729,7 @@ def test_todo_is_routed_to_the_name_its_permission_is_configured_under() -> None
         f"{VIBE_TOOL_GROUP}.get_goal": "get_goal",
         f"{VIBE_TOOL_GROUP}.create_goal": "create_goal",
         f"{VIBE_TOOL_GROUP}.update_goal": "update_goal",
+        f"{VIBE_TOOL_GROUP}.goal": "goal",
         f"{VIBE_TOOL_GROUP}.mark_sessions_seen": "mark_sessions_seen",
         f"{VIBE_TOOL_GROUP}.pin_sessions": "pin_sessions",
         f"{VIBE_TOOL_GROUP}.enter_worktree": "enter_worktree",
@@ -751,9 +757,10 @@ def test_todo_is_routed_to_the_name_its_permission_is_configured_under() -> None
         "mark_sessions_seen": "ask",
         "pin_sessions": "ask",
         SCRATCHPAD_TOOL_NAME: "allow",
-        "get_goal": "allow",
-        "create_goal": "allow",
-        "update_goal": "allow",
+        "get_goal": "classify",
+        "create_goal": "classify",
+        "update_goal": "classify",
+        "goal": "classify",
         "enter_worktree": "allow",
         "compact_context": "allow",
         "list_projects": "ask",
@@ -1902,6 +1909,60 @@ def test_goal_tools_obey_tool_filters(
     assert [name for name in _tool_names(groups) if name.endswith("_goal")] == expected
 
 
+def _tool_description(groups: list[RustToolGroupDefinition], name: str) -> str:
+    return next(
+        tool.description
+        for group in groups
+        for tool in group.tools
+        if tool.name == name
+    )
+
+
+@pytest.mark.parametrize("goal_hints", ["default", "strong"])
+def test_goal_tool_descriptions_urge_goal_use_unless_hints_are_off(
+    goal_hints: Literal["default", "strong"],
+) -> None:
+    """*Prepare*: Goal tools offered with hints at default or strong.
+    *Do*: Build the tool definitions.
+    *Assert*: The create and unified descriptions keep the sentence urging
+    non-trivial multi-step work into a goal.
+    """
+    groups = vibe_tool_groups(set(), goals=True, goal_hints=goal_hints)
+
+    assert (
+        "Put non-trivial multi-step work in a goal even when nobody asked"
+        in _tool_description(groups, "create_goal")
+    )
+    assert (
+        "Put non-trivial multi-step work in a goal even when nobody asked"
+        in _tool_description(groups, "goal")
+    )
+
+
+def test_goal_tool_descriptions_drop_the_urging_when_hints_are_off() -> None:
+    """*Prepare*: Goal tools offered with goals.hints="off".
+    *Do*: Build the tool definitions.
+    *Assert*: The urging sentence is gone from the create and unified
+    descriptions; the rest of each description is unchanged.
+    """
+    groups = vibe_tool_groups(set(), goals=True, goal_hints="off")
+
+    create = _tool_description(groups, "create_goal")
+    assert "Put non-trivial" not in create
+    assert create == (
+        "Create a durable goal that Vibe keeps working on between turns until it is "
+        "complete. Fails when an unfinished goal exists; never end that goal to make "
+        "room for a new one."
+    )
+    unified = _tool_description(groups, "goal")
+    assert "Put non-trivial" not in unified
+    assert unified.startswith(
+        "Manage the session's goal list: 1 ACTIVE goal pursued autonomously; a durable "
+        "queue auto-starts the next on complete. Cancel never starts the next goal."
+        "\n\nActions (omit `action`"
+    )
+
+
 @pytest.mark.asyncio
 async def test_start_session_asks_the_client_for_the_calling_session(
     tmp_path: Path,
@@ -2853,3 +2914,391 @@ async def test_cron_telemetry_ignores_other_tools(tmp_path: Path) -> None:
     # Assert
     assert isinstance(result, RustToolSucceededEvent)
     assert reported == []
+
+
+# --- P4: Goal todo routing (ADR 0028) ---
+
+
+def _goal_with_todos(
+    *todos: tuple[str, str, Literal["pending", "in_progress", "done"]],
+) -> PublicGoal:
+    """Build a PublicGoal with the given (id, title, status) todos."""
+    return PublicGoal(
+        goal_id="goal-1",
+        revision=1,
+        objective_revision=1,
+        objective="Test goal",
+        status=GoalStatus.ACTIVE,
+        status_reason=None,
+        token_budget=None,
+        tokens_used=0,
+        time_used_seconds=0,
+        created_at=0,
+        updated_at=0,
+        cost=None,
+        cost_budget_usd=None,
+        reached_budget=None,
+        name=None,
+        kind="",
+        completion_criterion=None,
+        verify_command=None,
+        verify_timeout_ms=None,
+        verify_disabled=False,
+        fresh_context=False,
+        pause_after_complete=False,
+        handover=None,
+        todos=[
+            GoalTodoItem(id=tid, title=title, status=status)
+            for tid, title, status in todos
+        ],
+        turns_used=0,
+        terminal_expectation=None,
+        confirmations=[],
+        turn_budget=None,
+        wall_clock_budget_ms=None,
+        managed_by="",
+    )
+
+
+async def _goal_todo_setup(
+    tmp_path: Path, goal: PublicGoal
+) -> tuple[GoalController, UnifiedGoalStore, _FakeGoalHost]:
+    """A controller over an in-memory store holding ``goal``, and its host."""
+    store = UnifiedGoalStore(tmp_path / "goal.json", persistent=lambda: False)
+    await store.replace(goal)
+    host = _FakeGoalHost()
+    return GoalController(host, store), store, host
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_read_returns_goal_todos(tmp_path: Path) -> None:
+    """*Prepare*: An active goal with todos. *Do*: Read via _run_goal_todo.
+    *Assert*: Goal todos are returned in session todo format.
+    """
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, _, _ = await _goal_todo_setup(
+        tmp_path,
+        _goal_with_todos(("t1", "Fix parser", "pending"), ("t2", "Add tests", "done")),
+    )
+    result = await _run_goal_todo(
+        {"action": "read"}, controller, call_id="c1", max_todos=10
+    )
+
+    assert result.total_count == 2
+    assert result.todos[0].id == "t1"
+    assert result.todos[0].content == "Fix parser"
+    assert result.todos[0].status == TodoStatus.PENDING
+    assert result.todos[1].id == "t2"
+    assert result.todos[1].content == "Add tests"
+    assert result.todos[1].status == TodoStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_read_empty_goal_todos(tmp_path: Path) -> None:
+    """*Prepare*: An active goal with no todos. *Do*: Read via _run_goal_todo.
+    *Assert*: Empty list returned.
+    """
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, _, _ = await _goal_todo_setup(tmp_path, _goal_with_todos())
+    result = await _run_goal_todo(
+        {"action": "read"}, controller, call_id="c1", max_todos=10
+    )
+
+    assert result.total_count == 0
+    assert result.todos == []
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_write_adds_to_an_empty_goal_list(tmp_path: Path) -> None:
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, store, _ = await _goal_todo_setup(tmp_path, _goal_with_todos())
+    result = await _run_goal_todo(
+        {"action": "write", "todos": [{"id": "t1", "content": "Fix parser"}]},
+        controller,
+        call_id="c1",
+        max_todos=10,
+    )
+
+    assert result.verb == "Updated"
+    goal = store.goal
+    assert goal is not None
+    assert [(item.id, item.title, item.status) for item in goal.todos] == [
+        ("t1", "Fix parser", "pending")
+    ]
+    assert [item.id for item in result.todos] == ["t1"]
+    assert result.todos[0].status == TodoStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_write_updates_and_adds_items(tmp_path: Path) -> None:
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, store, _ = await _goal_todo_setup(
+        tmp_path,
+        _goal_with_todos(
+            ("t1", "Fix parser", "pending"), ("t2", "Add tests", "pending")
+        ),
+    )
+    result = await _run_goal_todo(
+        {
+            "action": "write",
+            "todos": [
+                {"id": "t1", "content": "Fix parser", "status": "completed"},
+                {
+                    "id": "t2",
+                    "content": "Add regression tests",
+                    "status": "in_progress",
+                },
+                {"id": "t3", "content": "Update docs"},
+            ],
+        },
+        controller,
+        call_id="c1",
+        max_todos=10,
+    )
+
+    goal = store.goal
+    assert goal is not None
+    assert [(item.id, item.title, item.status) for item in goal.todos] == [
+        ("t1", "Fix parser", "done"),
+        ("t2", "Add regression tests", "in_progress"),
+        ("t3", "Update docs", "pending"),
+    ]
+    assert result.verb == "Updated"
+    assert result.total_count == 3
+    assert [item.status for item in result.todos] == [
+        TodoStatus.COMPLETED,
+        TodoStatus.IN_PROGRESS,
+        TodoStatus.PENDING,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_write_bumps_the_revision_and_publishes_the_change(
+    tmp_path: Path,
+) -> None:
+    """*Prepare*: An active goal with one todo, at revision 1.
+    *Do*: Write the list through _run_goal_todo.
+    *Assert*: The stored goal's revision and updated_at moved, and the host
+    published one model "edit" change carrying the new goal -- the write went
+    through the store, so the TUI goal panel stays fresh.
+    """
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, store, host = await _goal_todo_setup(
+        tmp_path, _goal_with_todos(("t1", "Fix parser", "pending"))
+    )
+    before = store.goal
+    assert before is not None
+
+    await _run_goal_todo(
+        {
+            "action": "write",
+            "todos": [
+                {"id": "t1", "content": "Fix parser", "status": "completed"},
+                {"id": "t2", "content": "Add tests"},
+            ],
+        },
+        controller,
+        call_id="c1",
+        max_todos=10,
+    )
+
+    after = store.goal
+    assert after is not None
+    assert after.revision == before.revision + 1
+    assert after.updated_at > before.updated_at
+    assert [item.id for item in after.todos] == ["t1", "t2"]
+    assert [(change.source, change.action) for change in host.changes] == [
+        ("model", "edit")
+    ]
+    changed = host.changes[0].goal
+    assert changed is not None
+    assert changed.revision == after.revision
+    assert [item.id for item in changed.todos] == ["t1", "t2"]
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_remove_is_refused(tmp_path: Path) -> None:
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, store, host = await _goal_todo_setup(
+        tmp_path,
+        _goal_with_todos(
+            ("t1", "Fix parser", "pending"), ("t2", "Add tests", "pending")
+        ),
+    )
+    with pytest.raises(ValueError, match="Mark the item done instead"):
+        await _run_goal_todo(
+            {"action": "write", "todos": [{"id": "t1", "content": "Fix parser"}]},
+            controller,
+            call_id="c1",
+            max_todos=10,
+        )
+
+    goal = store.goal
+    assert goal is not None
+    assert [item.id for item in goal.todos] == ["t1", "t2"]
+    assert host.changes == []
+
+
+@pytest.mark.asyncio
+async def test_goal_todo_clear_is_refused(tmp_path: Path) -> None:
+    from vibe.app_server._provided_tools import _run_goal_todo
+
+    controller, store, _ = await _goal_todo_setup(
+        tmp_path, _goal_with_todos(("t1", "Fix parser", "pending"))
+    )
+    with pytest.raises(ValueError, match="Mark the item done instead"):
+        await _run_goal_todo(
+            {"action": "write", "todos": []}, controller, call_id="c1", max_todos=10
+        )
+
+    goal = store.goal
+    assert goal is not None
+    assert [item.id for item in goal.todos] == ["t1"]
+
+
+class _FakeGoalHost:
+    """In-memory GoalHost: goals available, no budgets, changes recorded."""
+
+    def __init__(self) -> None:
+        self.changes: list[GoalChange] = []
+
+    def require_session(self, session_id: str) -> None:
+        pass
+
+    def goals_available(self) -> bool:
+        return True
+
+    def max_token_budget(self) -> int | None:
+        return None
+
+    def cost_budget_available(self) -> bool:
+        return False
+
+    def goal_changed(self, change: GoalChange) -> None:
+        self.changes.append(change)
+
+    def record_goal_event(self, name: str, properties: dict[str, Any]) -> None:
+        pass
+
+
+def _goal_executor(tmp_path: Path) -> tuple[_Executor, UnifiedGoalStore]:
+    store = UnifiedGoalStore(tmp_path / "goal.json", persistent=lambda: False)
+    controller = GoalController(_FakeGoalHost(), store)
+    return _executor(tmp_path, goals=lambda _session_id: controller), store
+
+
+@pytest.mark.asyncio
+async def test_an_active_goal_with_no_todos_routes_writes_to_its_own_list(
+    tmp_path: Path,
+) -> None:
+    execute, store = _goal_executor(tmp_path)
+    await execute(_call("a1", action="write", todos=[_item("s1", "Session todo")]))
+    await store.replace(_goal_with_todos())
+
+    written = await execute(
+        _call("a2", action="write", todos=[_item("g1", "Goal todo")])
+    )
+
+    assert isinstance(written, RustToolSucceededEvent)
+    assert written.result.structured_content == {
+        "verb": "Updated",
+        "todos": [
+            {
+                "id": "g1",
+                "content": "Goal todo",
+                "status": "pending",
+                "priority": "medium",
+            }
+        ],
+        "total_count": 1,
+        "message": "Updated 1 todos",
+    }
+    goal = store.goal
+    assert goal is not None
+    assert [(item.id, item.title) for item in goal.todos] == [("g1", "Goal todo")]
+
+
+@pytest.mark.asyncio
+async def test_session_todos_resurface_unchanged_when_the_goal_ends(
+    tmp_path: Path,
+) -> None:
+    execute, store = _goal_executor(tmp_path)
+    await execute(
+        _call(
+            "a1",
+            action="write",
+            todos=[_item("s1", "Session A"), _item("s2", "Session B")],
+        )
+    )
+    await store.replace(_goal_with_todos(("g1", "Goal todo", "pending")))
+
+    # While the goal is active, reads see the goal list, not the session list.
+    read = await execute(_call("a2", action="read"))
+    assert isinstance(read, RustToolSucceededEvent)
+    assert isinstance(read.result.structured_content, dict)
+    assert read.result.structured_content["total_count"] == 1
+    await execute(
+        _call(
+            "a3",
+            action="write",
+            todos=[_item("g1", "Goal todo"), _item("g2", "Goal B")],
+        )
+    )
+    goal = store.goal
+    assert goal is not None
+    assert [item.id for item in goal.todos] == ["g1", "g2"]
+
+    # The goal ends: the session list resurfaces, untouched.
+    await store.replace(None)
+    read = await execute(_call("a4", action="read"))
+
+    assert isinstance(read, RustToolSucceededEvent)
+    assert read.result.structured_content == {
+        "verb": "Retrieved",
+        "todos": [
+            {
+                "id": "s1",
+                "content": "Session A",
+                "status": "pending",
+                "priority": "medium",
+            },
+            {
+                "id": "s2",
+                "content": "Session B",
+                "status": "pending",
+                "priority": "medium",
+            },
+        ],
+        "total_count": 2,
+        "message": "Retrieved 2 todos",
+    }
+
+
+@pytest.mark.asyncio
+async def test_clearing_goal_todos_fails_the_call_without_touching_either_list(
+    tmp_path: Path,
+) -> None:
+    execute, store = _goal_executor(tmp_path)
+    await execute(_call("a1", action="write", todos=[_item("s1", "Session todo")]))
+    await store.replace(_goal_with_todos(("g1", "Goal todo", "pending")))
+
+    rejected = await execute(_call("a2", action="write", todos=[]))
+
+    assert isinstance(rejected, RustToolFailedEvent)
+    assert "Mark the item done instead" in rejected.result.error.message
+    goal = store.goal
+    assert goal is not None
+    assert [item.id for item in goal.todos] == ["g1"]
+
+    # The session list underneath is untouched too.
+    await store.replace(None)
+    read = await execute(_call("a3", action="read"))
+    assert isinstance(read, RustToolSucceededEvent)
+    assert isinstance(read.result.structured_content, dict)
+    assert read.result.structured_content["total_count"] == 1

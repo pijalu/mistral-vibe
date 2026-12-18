@@ -1,0 +1,29 @@
+[
+ {
+  "method": "goal/queue/list",
+  "params": {
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "goal/queue/list",
+  "params": {
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "goal/queue/update",
+  "params": {
+   "goalId": "upcoming-2",
+   "objective": "Fix the bug now",
+   "sessionId": "00000000-0000-4000-8000-000000000001",
+   "tokenBudget": 50000
+  }
+ },
+ {
+  "method": "goal/queue/list",
+  "params": {
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

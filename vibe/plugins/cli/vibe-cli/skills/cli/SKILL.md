@@ -713,7 +713,7 @@ A text run whose agent finishes without an answer says so on stderr.
     without starting a parent turn. Its schedules persist beside the subagent's
     session and stop with it. `/loop` and the `loops/*` client methods still
     show and manage only the main session's schedules.
-- `/goal [<objective>|edit|pause|resume|clear]` - Give the session a durable
+- `/goal [<objective>|edit|pause|resume|clear|list]` - Give the session a durable
   goal that Vibe keeps working on, turn after turn, until it is done, e.g.
   `/goal make every test in tests/api pass`. Unified Harness only; not
   available in programmatic mode (`vibe -p`) or `vibe-acp`.
@@ -722,16 +722,40 @@ A text run whose agent finishes without an answer says so on stderr.
     `/goal edit` edits the objective, the token budget (e.g. `200k`) and the
     cost budget in USD (e.g. `$5`, `0.50`; it needs a model with prices: on
     a model without them the field is disabled and says so, unless the goal
-    already has a cost budget to clear); empty means no budget. `/goal pause`, `/goal resume` and `/goal clear` do
-    what they say. Replacing or clearing an unfinished goal asks for
-    confirmation. All of them work while a turn runs.
+    already has a cost budget to clear); empty means no budget. The form's
+    fresh-context toggle (space flips it) makes continuations run on a clean
+    context — objective + handover only, the prior conversation kept in the
+    transcript but not sent. `/goal pause`, `/goal resume` and `/goal clear` do
+    what they say. `/goal list` (or `/goal:list`) opens the goal list pane:
+    every goal as a selectable (position/total) row, the active goal as
+    `▶ 1/N` and the queued goals after it, navigable with `j`/`k` or the
+    mouse; `Enter` views a row, `e` edits it (a queued goal's objective,
+    budgets, handover and fresh-context toggle), `u`/`n` reorder, `d` removes,
+    `c` clears the
+    queue, `p`/`r` pause/resume the active goal, `Esc` goes back then
+    closes. All of them work while a turn runs.
+    Typing `/goal <objective>` while a goal is active asks what to do: queue at
+    front, queue at back, replace the current goal, or cancel. `/goal clear` on
+    an unfinished goal asks for confirmation.
+- `/goal:next <objective>` - Queue a goal at the back of the queue; it starts
+  when the current goal completes. Unified Harness only.
+- `/goal:next:front <objective>` - Queue a goal at the front of the queue.
+- `/goal:next:last <objective>` - Same as `/goal:next` (explicit back placement).
+- `/goal:replace <objective>` - Replace the current goal (asks for confirmation
+  when the current goal is unfinished).
+- `/goal:pause:next` - Arm pause-after-complete: the queued successor promotes
+  PAUSED instead of auto-starting, so you can review the completion evidence.
+- `/goal:verify` - Run the current goal's verify command on demand and show
+  the result.
+- `/goal:manage` - Alias of `/goal list`: opens the same goal list pane.
   - The loading line (`Generating…`, the timer and the interrupt hint) stays
     on its row above the prompt box, also while the transcript is scrolled up.
   - The status rail on the loading line shows one chip per item, each a count
     then a muted noun, separated by `·`: `◷ loop in 5m · ◐ 1 agent · ▪ 2 tasks
     · ● 2 PRs · ▶ goal 4m · ≡ 2/5`. The goal chip shows the time spent while it runs,
     `✓ goal` once complete, else its status (tokens used against the budget
-    are in its window); the todo chip shows done over total. On a narrow
+    are in the goal list pane), and `· 1/N` when goals are queued (the active goal's
+    position over the total); the todo chip shows done over total. On a narrow
     terminal the leftmost chips shrink first (`◐ 1`, `▪ 2`, `▶ 4m`), and only
     then drop; the rail never squeezes the loading line's own text. A dimmed
     `Ctrl+X to navigate` leads the rail until it takes focus, and is the first
@@ -745,7 +769,7 @@ A text run whose agent finishes without an answer says so on stderr.
     show only until the next key: any key, even an arrow or `Ctrl+X` again,
     hides them; `Ctrl+X` once they are gone shows them again. With a window open its button stays lit, `←→` (or `Tab`/`Shift+Tab`) move to
     the previous or next item's window, and `Ctrl+X` with a letter jumps to one.
-    Clicking an item opens its window; clicking it again closes it. A click,
+    Clicking an item opens its window or, for the goal chip, the list pane; clicking it again closes it. A click,
     like `Ctrl+X`, works even while a picker such as `/model` or `/context`
     fills the box, which it closes first; a form or flow in progress (a goal
     edit, a sign-in) keeps the box. Over a question or a tool approval, the
@@ -759,9 +783,10 @@ A text run whose agent finishes without an answer says so on stderr.
     background commands (`s` stops one; `Enter`, or a click on the highlighted one, shows its live
     output with a draggable scrollbar, where `/` jumps to a search's latest match (`n`/`N` move between matches), `s` stops it
     and `Esc` goes back to the list; stdout and stderr arrive merged, as the task runs in a terminal),
-    the PRs/MRs (as in `/pr`), the goal (`p` pause/resume, `e`
-    edit, `c` clear) and the todo list; `↑↓`/`jk` or the wheel scroll the goal,
-    todo and output windows, which grow up to a third of the screen, and `Esc` closes them. `Ctrl+F` in any of these windows, or in the loop
+    the PRs/MRs (as in `/pr`), the goal (its chip and the `g` letter open the goal list pane, the same
+    pane `/goal list` opens: every goal as position/total, `↑↓`/`jk` navigate, `Enter`/`v` opens a
+    goal's detail, `e` edit, `p` pause, `r` resume, `c` clear the queue, `Esc` or `Ctrl+C` close) and the
+    todo list; `↑↓`/`jk` or the wheel scroll the todo and output windows, which grow up to a third of the screen, and `Esc` closes them. `Ctrl+F` in any of these windows, or in the loop
     manager, grows it to the terminal's height and back; it stays that way for the other windows. `Cmd/Alt+\` in the prompt docks
     the whole todo list on the right instead. The
     transcript marks each step: the goal set or changed, each goal turn, and

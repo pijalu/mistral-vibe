@@ -1,7 +1,7 @@
 //! Goal notices paint one line each, and a continuation's notice heads its turn's output.
 
 use serde_json::{json, Value};
-use vibe_rs::goal::format::{notice_parts, NoticeTone};
+use vibe_rs::goal::format::{notice_parts, notice_reason, NoticeTone};
 use vibe_rs::server::NoticeDetail;
 
 use crate::common::entries;
@@ -72,8 +72,25 @@ fn each_event_reads_as_one_line() {
         (
             "!",
             NoticeTone::Warning,
-            "Goal paused: turn interrupted".into()
+            "Goal paused · 12.5K / 50K tokens · 1h05m".into()
         )
+    );
+    assert_eq!(
+        parts("promoted", Some("Ship it")),
+        ("◆", accent, "Goal promoted · Ship it".into())
+    );
+    assert_eq!(
+        parts("promoted", None),
+        ("◆", accent, "Goal promoted".into())
+    );
+}
+
+#[test]
+fn an_interrupted_stop_reads_its_reason_from_the_message() {
+    let detail: NoticeDetail = serde_json::from_value(goal_detail("interrupted")).unwrap();
+    assert_eq!(
+        notice_reason(&detail, "Goal paused: turn interrupted"),
+        Some("Turn interrupted".into())
     );
 }
 
@@ -201,12 +218,14 @@ fn a_stop_notice_without_a_turn_or_a_known_turn_appends() {
 
 #[test]
 fn a_non_stop_notice_with_a_turn_appends() {
-    let entries = [
-        assistant("a1", "t1"),
-        user("u2", "t2"),
-        notice("n1", Some("t1"), goal_detail("resumed")),
-    ];
-    assert_eq!(ids(&entries), ["a1", "u2", "n1"]);
+    for event in ["resumed", "promoted"] {
+        let entries = [
+            assistant("a1", "t1"),
+            user("u2", "t2"),
+            notice("n1", Some("t1"), goal_detail(event)),
+        ];
+        assert_eq!(ids(&entries), ["a1", "u2", "n1"], "{event}");
+    }
 }
 
 fn hook_line(id: &str, scope: &str, turn: &str) -> Value {

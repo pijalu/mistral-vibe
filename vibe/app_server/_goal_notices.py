@@ -54,6 +54,8 @@ _USER_EVENTS: dict[str, GoalNoticeEvent] = {
     "pause": "paused",
     "resume": "resumed",
     "clear": "cleared",
+    # The queue starting its head, so the notice differs from a user's set.
+    "promoted": "promoted",
 }
 
 # Stops the transcript shows whoever caused them: the user sees why work ended.
@@ -76,6 +78,7 @@ _MESSAGES: dict[GoalNoticeEvent, str] = {
     "paused": "Goal paused",
     "resumed": "Goal resumed",
     "cleared": "Goal cleared",
+    "promoted": "Goal promoted from the queue",
     "continued": "Working on the goal",
     "completed": "Goal complete",
     "blocked": "Goal blocked",
@@ -91,8 +94,8 @@ def change_notice(
     """The notice for one committed change.
 
     ``action`` names a user action (``set``, ``edit``, ``pause``, ``resume``,
-    ``clear``); ``None`` is any other change, which shows only when it stops
-    the goal.
+    ``clear``) or the queue's ``promoted``; ``None`` is any other change,
+    which shows only when it stops the goal.
     """
     if action is not None:
         event = _USER_EVENTS.get(action)
@@ -100,7 +103,7 @@ def change_notice(
         if event is None or subject is None:
             return None
         objective_changed = goal is not None and (
-            event == "set"
+            event in {"set", "promoted"}
             or (previous is not None and previous.objective != goal.objective)
         )
         return _notice(event, subject, objective=objective_changed)

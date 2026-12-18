@@ -1,19 +1,29 @@
-//! `goal/set` and `goal/clear`; the goal itself comes back through `session/updated`.
+//! `goal/set`, `goal/clear` and `goal/verify`; the goal itself comes back through `session/updated`.
 
 use std::sync::Arc;
 
+use super::event::{Event, BAD_RESPONSE};
 use super::Panel;
 use crate::app::{App, Severity};
-use crate::server::{method, Client, GoalClearParams, GoalSetParams, RpcError};
+use crate::server::{
+    method, Client, GoalClearParams, GoalSetParams, GoalVerifyParams, GoalVerifyResponse,
+};
 
-pub const CONFLICT_MESSAGE: &str = "The goal changed elsewhere; showing the latest.";
-pub const UNSUPPORTED_MESSAGE: &str = "This app server does not support goals.";
+mod queue;
 
-/// A goal request's answer; success needs no work, the patch already moved the goal.
-pub enum Event {
-    Done,
-    /// The notice, and the panel to reopen so a rejected edit keeps its text.
-    Failed(Severity, String, Option<Panel>),
+pub use super::event::{apply_event, failure_notice};
+pub(super) use queue::{queue_append, queue_clear, queue_remove, queue_reorder, queue_update};
+// The push-refresh paths outside the goal module re-pull the queue through this.
+pub(crate) use queue::queue_list;
+
+/// A new goal; `replacing` names the goal it replaces.
+pub(super) fn objective_params(replacing: Option<String>, objective: &str) -> GoalSetParams {
+    GoalSetParams {
+        replace: replacing.is_some(),
+        expected_goal_id: replacing,
+        objective: Some(objective.to_owned()),
+        ..Default::default()
+    }
 }
 
 /// Send `goal/set` for the current session.
@@ -76,35 +86,71 @@ fn send(
     });
 }
 
-/// Show why a goal request failed, and reopen a rejected edit of a goal that is
-/// still there on its latest revision, unless another panel opened since.
-pub fn apply_event(app: &mut App, event: Event) {
-    let Event::Failed(severity, text, panel) = event else {
+/// Send `goal/verify` to run the current goal's verify command on demand.
+/// Shows a "Running verification..." notice until the response arrives.
+pub(super) fn queue_verify(app: &mut App, client: &Arc<Client>, goal_id: String) {
+    let Some(session_id) = app.session.session_id.clone() else {
         return;
     };
-    crate::ui::notice::show_sticky(app, severity, &text);
-    let (Some(goal), None, Some(Panel::Edit { mut form, nested })) =
-        (&app.goal.goal, &app.goal.panel, panel)
-    else {
+    let command = app
+        .goal
+        .goal
+        .as_ref()
+        .and_then(|g| g.verify_command.clone())
+        .unwrap_or_default();
+    let params = GoalVerifyParams {
+        session_id,
+        expected_goal_id: goal_id,
+    };
+    let Ok(params) = serde_json::to_value(params) else {
         return;
     };
-    if form.goal_id == goal.goal_id {
-        form.revision = goal.revision;
-        app.goal.panel = Some(Panel::Edit { form, nested });
-    }
+    let running = match command.is_empty() {
+        true => "Running verification...".to_owned(),
+        false => format!("Running verification: `{command}`..."),
+    };
+    crate::ui::notice::show_sticky(app, Severity::Information, &running);
+    let client = client.clone();
+    crate::ui_event::spawn(app, async move {
+        match client.request_err(method::GOAL_VERIFY, params).await {
+            Ok(value) => match serde_json::from_value::<GoalVerifyResponse>(value) {
+                Ok(response) => Event::VerifyResult(response.verified, response.message),
+                Err(_) => Event::Failed(Severity::Warning, BAD_RESPONSE.to_owned(), None),
+            },
+            Err(error) => {
+                let (severity, text) = failure_notice(&error);
+                Event::Failed(severity, text, None)
+            }
+        }
+    });
 }
 
-/// The notice a failed goal request shows.
-pub fn failure_notice(error: &RpcError) -> (Severity, String) {
-    if error.is_method_not_found() {
-        return (Severity::Warning, UNSUPPORTED_MESSAGE.to_owned());
-    }
-    if error.code() == "conflict" {
-        return (Severity::Warning, CONFLICT_MESSAGE.to_owned());
-    }
-    let text = match error.message.is_empty() {
-        true => format!("Goal request failed ({})", error.code()),
-        false => error.message.clone(),
+/// Send `goal/set` with `pause_after_complete` armed or disarmed.
+pub(super) fn set_pause_after_complete(
+    app: &mut App,
+    client: &Arc<Client>,
+    goal_id: String,
+    armed: bool,
+) {
+    let params = GoalSetParams {
+        expected_goal_id: Some(goal_id),
+        pause_after_complete: Some(armed),
+        ..Default::default()
     };
-    (Severity::Error, text)
+    send_set(app, client, params, None);
+}
+
+/// Send `goal/set` with `verify_disabled` set.
+pub(super) fn set_verify_disabled(
+    app: &mut App,
+    client: &Arc<Client>,
+    goal_id: String,
+    disabled: bool,
+) {
+    let params = GoalSetParams {
+        expected_goal_id: Some(goal_id),
+        verify_disabled: Some(disabled),
+        ..Default::default()
+    };
+    send_set(app, client, params, None);
 }

@@ -81,6 +81,7 @@ from vibe.core.config.models import (
     THINKING_LEVELS,
     ConnectorConfig,
     ExperimentsConfig,
+    GoalsConfig,
     MCPServer,
     MissingAPIKeyError,
     ModelConfig,
@@ -1798,6 +1799,13 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
         description=(
             "Highest token budget a /goal may set; a goal set without a budget "
             "gets this one. Unset allows any budget, and a goal without a budget."
+        ),
+    )
+    goals: Annotated[GoalsConfig, WithShallowMerge()] = Field(
+        default_factory=GoalsConfig,
+        description=(
+            "Autonomous goal behavior: done-gate mode, verify commands, "
+            "stall watchdog, turn budgets, fresh context, and auto-unblock."
         ),
     )
     api_stream_idle_timeout: Annotated[float, WithReplaceMerge()] = Field(

@@ -598,6 +598,103 @@ class TelemetryClient:  # noqa: PLR0904 - one typed send_* method per event
             payload["parent_session_id"] = parent_session_id
         self.send_telemetry_event("vibe.compaction_failed", payload)
 
+    # --- Goal telemetry (ADR 0008, P9) ---
+
+    def send_goal_challenged(
+        self, *, session_id: str | None = None, parent_session_id: str | None = None
+    ) -> None:
+        """Done-gate challenged a model-initiated completion."""
+        payload: dict[str, Any] = {}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_challenged", payload)
+
+    def send_goal_verify_passed(
+        self,
+        *,
+        duration_ms: int,
+        session_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"duration_ms": duration_ms}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_verify_passed", payload)
+
+    def send_goal_verify_failed(
+        self,
+        *,
+        streak: int,
+        timed_out: bool,
+        session_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"streak": streak, "timed_out": timed_out}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_verify_failed", payload)
+
+    def send_goal_judge_error(
+        self, *, session_id: str | None = None, parent_session_id: str | None = None
+    ) -> None:
+        """Judge errored — completion proceeds fail-open."""
+        payload: dict[str, Any] = {}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_judge_error", payload)
+
+    def send_goal_stall_detected(
+        self,
+        *,
+        challenge: int,
+        session_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"challenge": challenge}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_stall_detected", payload)
+
+    def send_goal_auto_blocked(
+        self,
+        *,
+        reason: str,
+        session_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"reason": reason}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_auto_blocked", payload)
+
+    def send_goal_auto_unblock_spawned(
+        self, *, session_id: str | None = None, parent_session_id: str | None = None
+    ) -> None:
+        payload: dict[str, Any] = {}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_auto_unblock_spawned", payload)
+
+    def send_goal_queue_promoted(
+        self,
+        *,
+        queue_depth: int,
+        session_id: str | None = None,
+        parent_session_id: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {"queue_depth": queue_depth}
+        if session_id is not None:
+            payload["session_id"] = session_id
+            payload["parent_session_id"] = parent_session_id
+        self.send_telemetry_event("vibe.goal_queue_promoted", payload)
+
     def send_new_session(  # noqa: PLR0913 - one keyword per event property
         self,
         has_agents_md: bool,

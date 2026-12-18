@@ -220,6 +220,8 @@ mod footer_gauge;
 mod foreign_session;
 #[path = "units/frames_oversized.rs"]
 mod frames_oversized;
+#[path = "units/fuzzy_colons.rs"]
+mod fuzzy_colons;
 #[path = "units/goal.rs"]
 mod goal;
 #[path = "units/goal_cost.rs"]
@@ -228,10 +230,16 @@ mod goal_cost;
 mod goal_cost_budget;
 #[path = "units/goal_edit_save.rs"]
 mod goal_edit_save;
+#[path = "units/goal_list.rs"]
+mod goal_list;
 #[path = "units/goal_notice.rs"]
 mod goal_notice;
 #[path = "units/goal_panels.rs"]
 mod goal_panels;
+#[path = "units/goal_queue.rs"]
+mod goal_queue;
+#[path = "units/goal_refresh.rs"]
+mod goal_refresh;
 #[path = "units/goal_turn_end.rs"]
 mod goal_turn_end;
 #[path = "units/headless_cli_flags.rs"]

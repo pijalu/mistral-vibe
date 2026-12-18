@@ -127,7 +127,15 @@ const COMMANDS: &[Command] = &[
     cmd(&["/storage"], "See how much disk Vibe uses and archive or delete old sessions", true)
         .flagged(Feature::StorageUsage),
     cmd(&["/rename"], "Rename the current session", true).args("<title>"),
-    cmd(&["/goal"], "Set or view a goal Vibe keeps working on", true).args("[<objective>|edit|pause|resume|clear]"),
+    cmd(&["/goal"], "Set or view a goal Vibe keeps working on", true).args("[<objective>|edit|pause|resume|clear|list]"),
+    cmd(&["/goal:list"], "Open the goal list: every goal as (position/total)", true),
+    cmd(&["/goal:next"], "Queue a goal at the back of the queue", true).args("<objective>"),
+    cmd(&["/goal:next:front"], "Queue a goal at the front of the queue", true).args("<objective>"),
+    cmd(&["/goal:next:last"], "Queue a goal at the back of the queue", true).args("<objective>"),
+    cmd(&["/goal:replace"], "Replace the current goal", true).args("<objective>"),
+    cmd(&["/goal:pause:next"], "Pause after the current goal completes", true),
+    cmd(&["/goal:verify"], "Run the current goal's verify command", true),
+    cmd(&["/goal:manage"], "Open the goal list (alias of /goal:list)", true),
     cmd(&["/pr"], "Show this session's pull requests and merge requests", true)
         .requires(Feature::PrMonitoring),
     cmd(&["/mcp", "/connectors"], "Display available MCP servers and connectors. Pass a name to list tools; subcommands: add <url> [--transport http|streamable-http], status, login <alias>, logout <alias>", false)

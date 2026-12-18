@@ -24,8 +24,37 @@ pub enum GoalStatus {
 pub enum ReachedBudget {
     Token,
     Cost,
+    Turn,
+    WallClock,
     #[serde(other)]
     Unknown,
+}
+
+/// `GoalTodoItem`: one managed task within a goal's todo list.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalTodoItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// `VerifyEvidence`: the record of a verify-command run at goal completion.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyEvidence {
+    pub command: String,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub passed: bool,
+    #[serde(default)]
+    pub timed_out: bool,
 }
 
 /// The subset of the server's `PublicGoal` the client renders.
@@ -34,6 +63,8 @@ pub enum ReachedBudget {
 pub struct PublicGoal {
     pub goal_id: String,
     pub revision: u64,
+    #[serde(default)]
+    pub objective_revision: u64,
     pub objective: String,
     pub status: GoalStatus,
     #[serde(default)]
@@ -44,6 +75,10 @@ pub struct PublicGoal {
     pub tokens_used: u64,
     #[serde(default)]
     pub time_used_seconds: u64,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub updated_at: u64,
     /// Omitted while no model the goal used has configured prices.
     #[serde(default, deserialize_with = "lenient_cost")]
     pub cost: Option<GoalCost>,
@@ -53,6 +88,38 @@ pub struct PublicGoal {
     /// On a `budget_limited` goal, the budget that stopped it.
     #[serde(default)]
     pub reached_budget: Option<ReachedBudget>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub completion_criterion: Option<String>,
+    #[serde(default)]
+    pub verify_command: Option<String>,
+    #[serde(default)]
+    pub verify_timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub verify_disabled: bool,
+    #[serde(default)]
+    pub last_verify: Option<VerifyEvidence>,
+    #[serde(default)]
+    pub fresh_context: bool,
+    #[serde(default)]
+    pub pause_after_complete: bool,
+    #[serde(default)]
+    pub handover: Option<String>,
+    #[serde(default)]
+    pub todos: Vec<GoalTodoItem>,
+    #[serde(default)]
+    pub turns_used: u64,
+    #[serde(default)]
+    pub terminal_expectation: Option<String>,
+    #[serde(default)]
+    pub turn_budget: Option<u64>,
+    #[serde(default)]
+    pub wall_clock_budget_ms: Option<u64>,
+    #[serde(default)]
+    pub managed_by: String,
 }
 
 /// `GoalCost`: the goal's estimated USD cost from configured model rates.
@@ -124,6 +191,26 @@ pub struct GoalSetParams {
     pub token_budget: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_budget_usd: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause_after_complete: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fresh_context: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalVerifyParams {
+    pub session_id: String,
+    pub expected_goal_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalVerifyResponse {
+    pub verified: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize)]

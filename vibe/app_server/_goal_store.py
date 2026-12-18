@@ -74,6 +74,10 @@ class GoalAccounting(BaseModel):
     # What the goal's charged turns spent, by model: the source of its ``cost``,
     # which keeps the unpriced models a goal without a cost yet already used.
     spend: GoalSpend = Field(default_factory=GoalSpend)
+    # Stall watchdog state (P6): fingerprint of the last turn's progress signal.
+    stall_fingerprint: str | None = None
+    stall_streak: int = 0
+    stall_challenge_count: int = 0
 
 
 class _Receipt(BaseModel):

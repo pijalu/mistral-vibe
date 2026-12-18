@@ -3,6 +3,7 @@
 use crossterm::event::KeyCode;
 use vibe_rs::app::App;
 use vibe_rs::focus::Focus;
+use vibe_rs::goal::Panel;
 use vibe_rs::rail::{self, Item};
 
 use crate::rail::{with_items, with_tasks};
@@ -23,12 +24,11 @@ fn a_click_opens_a_window_that_closes_back_to_the_prompt() {
     );
 
     press(&mut app, KeyCode::Right);
-    assert_eq!(
-        rail::window(&app),
-        Some(Item::Goal),
-        "Right wraps to the first window"
-    );
+    assert_eq!(app.focus(), Focus::Goal, "Right wraps to the goal list");
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+    assert_eq!(rail::window(&app), None);
     press(&mut app, KeyCode::Esc);
+    assert!(app.goal.panel.is_none());
     assert_eq!(app.focus(), Focus::Composer);
 }
 
@@ -49,13 +49,19 @@ fn ctrl_x_s_focuses_the_subagent_list_and_arrows_walk_the_windows() {
     assert_eq!(rail::open_item(&app), Some(Item::Tasks));
     assert!(!app.subagents.list.focused);
     press(&mut app, KeyCode::Right);
-    assert_eq!(rail::open_item(&app), Some(Item::Goal));
-    press(&mut app, KeyCode::Left);
-    press(&mut app, KeyCode::Left);
     assert_eq!(
         app.focus(),
-        Focus::SubagentList,
-        "Left walks back to the list"
+        Focus::Goal,
+        "the goal chip opens its list panel, not a window"
+    );
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+    assert_eq!(rail::open_item(&app), None);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.goal.panel.is_none());
+    assert_eq!(
+        app.focus(),
+        Focus::Rail,
+        "closing the list comes back to the rail"
     );
 }
 
@@ -80,10 +86,11 @@ fn arrows_in_a_window_skip_items_the_rail_had_no_room_for() {
 
     press(&mut app, KeyCode::Right);
     assert_eq!(
-        rail::open_item(&app),
-        Some(Item::Goal),
-        "Right wraps past the hidden tasks"
+        app.focus(),
+        Focus::Goal,
+        "Right wraps past the hidden tasks to the goal list"
     );
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
 }
 
 #[test]
@@ -141,10 +148,12 @@ fn a_second_click_on_the_open_chip_closes_its_window() {
     rail::click(&mut app, &stub(), 12, 5);
     rail::click(&mut app, &stub(), 3, 5);
     assert_eq!(
-        rail::window(&app),
-        Some(Item::Goal),
-        "another chip switches windows"
+        app.focus(),
+        Focus::Goal,
+        "another chip opens the goal list panel"
     );
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+    assert_eq!(rail::window(&app), None);
 }
 
 #[test]
@@ -209,7 +218,12 @@ fn arrows_after_ctrl_x_over_a_window_switch_windows() {
 
     press(&mut app, KeyCode::Right);
     assert!(!app.rail.letters);
-    assert_eq!(rail::open_item(&app), Some(Item::Goal));
+    assert_eq!(
+        app.focus(),
+        Focus::Goal,
+        "the goal item opens its list panel"
+    );
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
 }
 
 #[test]
@@ -222,7 +236,8 @@ fn a_chip_click_closes_rewind_without_walking_it_back() {
 
     crate::support::click(&mut app, x, y);
     assert!(!app.rewind.open);
-    assert_eq!(rail::open_item(&app), Some(app.rail.hits[0].0));
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
 }
 
 #[test]
@@ -300,6 +315,55 @@ fn ctrl_x_reaches_the_rail_from_a_picker_in_the_box() {
     assert!(rail::enter_from_box(&mut app, &stub(), &ctrl('x')));
     assert!(app.approval.open, "the approval waits under the rail");
     assert_eq!(app.focus(), Focus::Rail);
+}
+
+#[test]
+fn a_second_click_on_the_goal_chip_closes_the_list_it_opened() {
+    let mut app = with_items(false);
+    let click_goal = |app: &mut App| {
+        crate::support::render(80, 30, |frame| app.draw(frame));
+        let x = app
+            .rail
+            .hits
+            .iter()
+            .find(|(item, _, _)| *item == Item::Goal)
+            .map(|(_, x, _)| *x)
+            .unwrap();
+        let y = app.rail.area.y;
+        crate::support::click(app, x, y);
+    };
+
+    click_goal(&mut app);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+
+    click_goal(&mut app);
+    assert!(
+        app.goal.panel.is_none(),
+        "the second click toggles the list shut"
+    );
+    assert_eq!(app.focus(), Focus::Composer);
+
+    click_goal(&mut app);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+}
+
+#[test]
+fn a_chip_click_closes_the_goal_list_and_opens_the_item() {
+    let mut app = with_items(false);
+    rail::open(&mut app, &stub(), Item::Goal);
+    crate::support::render(80, 30, |frame| app.draw(frame));
+    let x = app
+        .rail
+        .hits
+        .iter()
+        .find(|(item, _, _)| *item == Item::Plan)
+        .map(|(_, x, _)| *x)
+        .unwrap();
+    let y = app.rail.area.y;
+
+    crate::support::click(&mut app, x, y);
+    assert!(app.goal.panel.is_none(), "the click closes the list first");
+    assert_eq!(rail::window(&app), Some(Item::Plan));
 }
 
 #[test]

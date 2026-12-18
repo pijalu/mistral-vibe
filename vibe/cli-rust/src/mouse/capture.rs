@@ -35,6 +35,7 @@ pub(crate) fn cancel_capture(app: &mut App, keep_selection: bool) {
                     | MouseTarget::TranscriptSearch
                     | MouseTarget::Loops
                     | MouseTarget::GoalConfirm
+                    | MouseTarget::GoalList
                     | MouseTarget::SessionsPage
                     | MouseTarget::SessionsPreview
                     | MouseTarget::Mcp

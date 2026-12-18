@@ -11,7 +11,7 @@ use crate::rail::{self, Item};
 use crate::server::{Client, PublicChildSession, SessionStatus};
 
 #[test]
-fn ctrl_c_over_the_letters_closes_the_window_back_to_the_rail() {
+fn ctrl_c_closes_the_goal_list_back_to_the_prompt() {
     let mut app = App::default();
     app.goal.goal = Some(
         serde_json::from_value(json!({
@@ -22,7 +22,7 @@ fn ctrl_c_over_the_letters_closes_the_window_back_to_the_rail() {
         .unwrap(),
     );
     rail::open(&mut app, &Arc::new(Client::stub()), Item::Goal);
-    rail::enter(&mut app);
+    assert_eq!(app.focus(), Focus::Goal);
     let (config_tx, _config_rx) = mpsc::channel(1);
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     dispatch_key(
@@ -33,9 +33,8 @@ fn ctrl_c_over_the_letters_closes_the_window_back_to_the_rail() {
         None,
     );
 
-    assert_eq!(rail::window(&app), None);
-    assert_eq!(app.focus(), Focus::Rail);
-    assert!(!app.rail.letters);
+    assert!(app.goal.panel.is_none());
+    assert_eq!(app.focus(), Focus::Composer);
 }
 
 #[tokio::test]

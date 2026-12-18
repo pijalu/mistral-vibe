@@ -30,6 +30,12 @@ Before architecture-affecting changes, read [0002 Ownership Boundaries](docs/adr
 | Registry skill resolution, the machine's skill store, its sync, leases or cleanup, or the sandbox copy of registry skills | [0021 Registry Skills Resolution and Store](docs/adr/0021-registry-skills-resolution-and-store.md) |
 | Starting, finding or connecting to the shared app server, its socket or named pipe, the hello handshake, its access checks, which connection may write to a session, keeping a CLI session running in the background or taking it back, or which commands keep a private app server | [0023 Shared App Server](docs/adr/0023-shared-app-server.md) |
 | The local OS sandbox: `[sandbox]` settings, filesystem or network rules, the Workspace base profile, escaping the sandbox, the sandbox network proxy, or wrapping a command or file tool in Seatbelt, bubblewrap or the Windows sandbox user | [0024 Local OS Sandbox](docs/adr/0024-local-os-sandbox.md) |
+| Goal tool surface, action dispatcher, goal-related tool args/results, or dangerous goal mutation confirmation | [0025 Unified Goal Tool](docs/adr/0025-unified-goal-tool.md) |
+| Goal completion gating, verify commands, completion criteria, or verification failure handling | [0026 Goal Done-Gate and Verification](docs/adr/0026-goal-done-gate.md) |
+| Goal queue, upcoming goals persistence, goal promotion/demotion, queue state pushes, or goal state persistence model | [0027 Goal Queue and Persistence](docs/adr/0027-goal-queue-persistence.md) |
+| Goal-linked todos, todo_list tool routing during goals, or goal todo completion blocking | [0028 Goal-Linked Todos](docs/adr/0028-goal-linked-todos.md) |
+| Goal tool description, per-turn goal reminders, self-goal enforcement, or untrusted goal data tagging | [0029 Goal Prompt and Self-Goal Enforcement](docs/adr/0029-goal-prompt-strategy.md) |
+| Goal autonomy gating, per-call approval of model goal operations, or the goals.autonomy / goals.hints config | [0030 Goal Autonomy Gating](docs/adr/0030-goal-autonomy-gating.md) |
 
 Superseded records: [0003](docs/adr/0003-event-driven-agent-loop.md) → 0009; [0011](docs/adr/0011-unified-harness-backend.md) → 0002. Their paths remain for existing links.
 

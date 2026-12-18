@@ -1,17 +1,19 @@
-"""A paused goal reads `‖ goal paused` on the rail; its window offers `p resume`, sitting right on the rail."""
+"""A paused goal reads `‖ goal paused` on the rail; the list opened from the rail shows it paused."""
 
 from __future__ import annotations
 
 from e2e.app_server.events import goal
 from e2e.app_server.scenario import Timeline, take_snapshot
 from scenarios.goal._fixtures import started_with
-from scenarios.rail._fixtures import CTRL_X, SETUP
+from scenarios.rail._fixtures import CTRL_X, ESCAPE, SETUP
 
-handshake = started_with(goal("paused", status_reason="user"))
+handshake = {
+    **started_with(goal("paused", status_reason="user")),
+    "goal/queue/list": {"goals": []},
+}
 
-timeline: Timeline = [*SETUP, CTRL_X, "g", take_snapshot()]
+timeline: Timeline = [*SETUP, CTRL_X, "g", take_snapshot("list"), ESCAPE]
 
-screen_contains = (
-    "‖ goal paused · ≡ 1/3",
-    "p resume  e edit  c clear  Ctrl+F expand  Esc close",
-)
+request_methods = {"goal/queue/list"}
+
+screen_contains = ("g goal paused",)

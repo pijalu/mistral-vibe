@@ -1175,9 +1175,9 @@ async def test_a_vibe_tool_the_direct_path_pins_allowed_ignores_the_user_setting
     ``todo`` configured ``never`` too.
     *Do*: Resolve their routes, as the Session API path does for every tool
     the app server declares.
-    *Assert*: The scratchpad and the goal tool are allowed, as the direct path
-    registers them with mode ``allow``; ``todo``, which that path asks the
-    resolver about, is denied.
+    *Assert*: The scratchpad is allowed, as the direct path registers it with
+    mode ``allow``; ``create_goal`` is denied because a configured ``never``
+    wins over the per-call goal rules (ADR 0030); ``todo`` is denied.
     """
     # Prepare
     resolver, _ = _resolver(
@@ -1198,9 +1198,64 @@ async def test_a_vibe_tool_the_direct_path_pins_allowed_ignores_the_user_setting
     # Assert
     assert (scratchpad.decision, goal.decision, todo.decision) == (
         "allow",
-        "allow",
+        "deny",
         "deny",
     )
+
+
+def _goal_resolver(
+    tmp_path: Path, goals: dict[str, Any] | None = None
+) -> UnifiedPermissionResolver:
+    """The Session API path resolver with a goals config (ADR 0030 tests)."""
+    kwargs: dict[str, Any] = {}
+    if goals is not None:
+        kwargs["goals"] = goals
+    orchestrator = FakeConfigOrchestrator(build_test_vibe_config(**kwargs))
+    store = PermissionStore()
+    manager = ToolManager(
+        lambda: orchestrator.config,
+        defer_mcp=True,
+        cwd=tmp_path,
+        harness_files=HarnessFilesManager().for_session(tmp_path),
+        permission_getter=store.get_tool_permission,
+    )
+    resolver = UnifiedPermissionResolver(manager, store, orchestrator)
+    resolver.provided_names.register("mcp", VIBE_PROVIDED_TOOL_NAMES)
+    return resolver
+
+
+@pytest.mark.asyncio
+async def test_goal_reads_are_ungated_on_the_session_api_path(tmp_path: Path) -> None:
+    resolver = _goal_resolver(tmp_path)
+    outcome = await resolver.resolve("vibe.goal", {"action": "get"})
+    assert outcome.decision == "allow"
+
+
+@pytest.mark.asyncio
+async def test_goal_dangerous_calls_ask_on_the_session_api_path(tmp_path: Path) -> None:
+    resolver = _goal_resolver(tmp_path)
+    cancel = await resolver.resolve("vibe.goal", {"action": "cancel"})
+    assert cancel.decision == "ask"
+    verify_edit = await resolver.resolve("vibe.goal", {"verify_command": "make test"})
+    assert verify_edit.decision == "ask"
+
+
+@pytest.mark.asyncio
+async def test_goal_start_calls_follow_autonomy_on_the_session_api_path(
+    tmp_path: Path,
+) -> None:
+    ask = _goal_resolver(tmp_path)  # default autonomy: ask
+    assert (await ask.resolve("vibe.goal", {"objective": "A"})).decision == "ask"
+
+    auto = _goal_resolver(tmp_path, {"autonomy": "auto"})
+    assert (await auto.resolve("vibe.goal", {"objective": "A"})).decision == "allow"
+    # Dangerous calls still ask in auto mode.
+    assert (await auto.resolve("vibe.goal", {"action": "cancel"})).decision == "ask"
+
+    off = _goal_resolver(tmp_path, {"autonomy": "off"})
+    assert (await off.resolve("vibe.goal", {"objective": "A"})).decision == "deny"
+    # Reads stay ungated in off mode.
+    assert (await off.resolve("vibe.goal", {"action": "get"})).decision == "allow"
 
 
 @pytest.mark.asyncio

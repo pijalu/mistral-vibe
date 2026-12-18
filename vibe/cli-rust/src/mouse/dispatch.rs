@@ -130,6 +130,13 @@ pub(super) fn dispatch(
                 crate::goal::choose(app, client);
             }
         }
+        // A click highlights a goal row and a click on the highlight opens its detail.
+        MouseTarget::GoalList => {
+            if confirmed(app, event, |app| &mut app.goal.list_state.rows) {
+                let selected = app.goal.list_state.rows.selected();
+                crate::goal::list::open_detail(app, selected);
+            }
+        }
         MouseTarget::BottomApp => bottom_app_event(app, event, |_, _| {}),
         MouseTarget::Trust => crate::trust_folders::handle_mouse(app, event),
         // Buttons act on release, so a drag over their label selects it instead.
@@ -169,7 +176,7 @@ pub(super) fn dispatch(
             let release = matches!(event.kind, MouseEventKind::Up(MouseButton::Left))
                 && crate::mouse::clicked(app, (event.column, event.row))
                 && crate::rail::item_at(app, event.column, event.row).is_some();
-            if release && crate::rail::leave_box(app, client) {
+            if release {
                 crate::rail::click(app, client, event.column, event.row);
             }
         }
@@ -241,6 +248,7 @@ pub(crate) fn option_list(app: &mut App, target: MouseTarget) -> Option<&mut dyn
         MouseTarget::Loops => &mut app.loops.list,
         MouseTarget::Scratchpad => &mut app.scratchpad.list,
         MouseTarget::GoalConfirm => &mut app.goal.list,
+        MouseTarget::GoalList => &mut app.goal.list_state.rows,
         MouseTarget::SessionsPage => crate::sessions_page::mouse::list(app),
         MouseTarget::Mcp => &mut app.mcp.list,
         MouseTarget::Plugins => &mut app.plugins.list,

@@ -27,6 +27,7 @@ fn stop_title(detail: &crate::server::NoticeDetail) -> Option<&'static str> {
         "blocked" => Some("Goal blocked"),
         "usage_limited" => Some("Goal stopped: no credit left"),
         "budget_limited" => Some(stop_message(detail.reached_budget)),
+        "interrupted" => Some("Goal paused"),
         _ => None,
     }
 }
@@ -71,6 +72,11 @@ pub fn notice_parts(
         }
         "edited" => {
             let mut parts = head("Goal edited");
+            parts.extend(objective);
+            ("◆", NoticeTone::Accent, parts)
+        }
+        "promoted" => {
+            let mut parts = head("Goal promoted");
             parts.extend(objective);
             ("◆", NoticeTone::Accent, parts)
         }

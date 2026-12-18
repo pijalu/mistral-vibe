@@ -128,6 +128,7 @@ EAGER_IMPORTS: tuple[str, ...] = (
     "vibe.app_server._context_breakdown",
     "vibe.app_server._credential_selection",
     "vibe.app_server._gc_tuning",
+    "vibe.app_server._goal_policy",
     "vibe.app_server._local_mcp_tools",
     "vibe.app_server._local_projects",
     "vibe.app_server._loop_preview",

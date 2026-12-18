@@ -7,7 +7,7 @@ from vibe.app_server._listed_rows import ListedRow, ListedRows
 
 
 def _row(index: int) -> ListedRow:
-    return cast(Any, ListedRow)(index, None, None, None, None)
+    return cast(Any, ListedRow)(index, None, None, None, None, None)
 
 
 def test_rows_written_while_another_listing_prunes_are_all_kept() -> None:

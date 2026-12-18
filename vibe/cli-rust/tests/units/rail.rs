@@ -130,21 +130,57 @@ fn a_panel_opened_from_the_rail_closes_back_to_it() {
 
     press(&mut app, KeyCode::Right);
     press(&mut app, KeyCode::Enter);
-    assert_eq!(app.focus(), Focus::RailWindow);
-    assert_eq!(rail::window(&app), Some(Item::Goal));
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::GoalList)
+    ));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.focus(), Focus::Rail);
 }
 
 #[test]
-fn the_goal_window_edit_opens_over_it_and_closes_back_to_it() {
+fn the_goal_list_detail_edit_opens_over_it_and_closes_back_to_it() {
     let mut app = with_items(false);
     rail::open(&mut app, &stub(), Item::Goal);
-    press(&mut app, KeyCode::Char('e'));
     assert_eq!(app.focus(), Focus::Goal);
 
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::ListDetail)
+    ));
+    press(&mut app, KeyCode::Char('e'));
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::Edit { .. })
+    ));
+
     vibe_rs::goal::handle_key(&mut app, &stub(), key(KeyCode::Esc));
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::ListDetail)
+    ));
+    vibe_rs::goal::handle_key(&mut app, &stub(), key(KeyCode::Esc));
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::GoalList)
+    ));
+}
+
+#[test]
+fn the_goal_chip_opens_the_list_pane() {
+    let mut app = with_items(false);
+    rail::open(&mut app, &stub(), Item::Goal);
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(
+        app.goal.panel,
+        Some(vibe_rs::goal::Panel::GoalList)
+    ));
+    assert_eq!(rail::window(&app), None, "no text window underneath");
+
+    vibe_rs::goal::handle_key(&mut app, &stub(), key(KeyCode::Esc));
+    assert!(app.goal.panel.is_none());
 }
 
 #[test]

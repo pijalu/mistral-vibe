@@ -2,6 +2,7 @@
 
 use crossterm::event::KeyCode;
 use vibe_rs::focus::Focus;
+use vibe_rs::goal::Panel;
 use vibe_rs::rail::{self, Item};
 
 use crate::rail::with_items;
@@ -41,22 +42,27 @@ fn a_letter_opens_its_item_and_hides_the_letters() {
     let mut app = with_items(true);
     rail::enter(&mut app);
     press(&mut app, KeyCode::Char('g'));
-    assert_eq!(rail::window(&app), Some(Item::Goal));
+    assert_eq!(app.focus(), Focus::Goal);
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
     assert!(!app.rail.letters);
     assert!(
         app.chat_input.input.is_empty(),
         "the letter never reaches the prompt"
     );
 
-    rail::enter(&mut app);
     press(&mut app, KeyCode::Esc);
+    assert_eq!(
+        app.focus(),
+        Focus::Rail,
+        "closing the list returns to the rail"
+    );
     press(&mut app, KeyCode::Esc);
-    rail::enter(&mut app);
+    assert_eq!(app.focus(), Focus::Composer);
     press(&mut app, KeyCode::Char('q'));
     assert_eq!(app.focus(), Focus::Composer);
     assert_eq!(
         app.chat_input.input, "q",
-        "with no window, other keys reach the prompt"
+        "with no panel, other keys reach the prompt"
     );
 }
 
@@ -74,16 +80,17 @@ fn ctrl_x_then_a_letter_switches_the_open_window() {
     );
 
     press(&mut app, KeyCode::Char('g'));
-    assert_eq!(rail::window(&app), Some(Item::Goal));
-    assert_eq!(app.focus(), Focus::RailWindow);
-
-    send_key(&mut app, ctrl('x'));
-    press(&mut app, KeyCode::Char('x'));
-    assert_eq!(app.focus(), Focus::RailWindow);
+    assert_eq!(app.focus(), Focus::Goal, "the goal letter opens the list");
+    assert!(matches!(app.goal.panel, Some(Panel::GoalList)));
+    assert_eq!(rail::window(&app), None);
     assert!(
         app.chat_input.input.is_empty(),
         "no stray key reaches the prompt"
     );
+
+    press(&mut app, KeyCode::Esc);
+    assert!(app.goal.panel.is_none());
+    assert_eq!(app.focus(), Focus::Rail);
 }
 
 #[test]

@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use vibe_rs::app::App;
 use vibe_rs::feedback::Message;
 use vibe_rs::goal::edit::Focus;
-use vibe_rs::goal::{self, EditForm, Panel};
-use vibe_rs::server::PublicGoal;
+use vibe_rs::goal::{self, Back, EditForm, Panel, QueueEditForm};
+use vibe_rs::server::{PublicGoal, UpcomingGoal};
 use vibe_rs::vim::{Mode, Vim};
 
 use crate::support::wired::Wired;
@@ -28,6 +28,14 @@ fn long_goal() -> PublicGoal {
     )
 }
 
+fn upcoming(id: &str) -> UpcomingGoal {
+    serde_json::from_value(json!({
+        "id": id, "objective": "Write the docs".repeat(12),
+        "tokenBudget": 50000, "handover": "Some notes for the next goal.",
+    }))
+    .unwrap()
+}
+
 fn panels() -> Vec<Panel> {
     let confirm = |app: &mut App| {
         goal::command(app, &stub(), "clear");
@@ -37,13 +45,21 @@ fn panels() -> Vec<Panel> {
     app.goal.goal = Some(long_goal());
     vec![
         Panel::Detail,
+        Panel::ListDetail,
+        Panel::GoalList,
+        Panel::QueuedDetail {
+            goal_id: "q-1".to_owned(),
+        },
+        Panel::QueueEdit {
+            form: Box::new(QueueEditForm::new(&upcoming("q-1"), true)),
+        },
         Panel::Edit {
             form: Box::new(EditForm::new(&long_goal(), true)),
-            nested: false,
+            back: Back::Close,
         },
         Panel::Edit {
             form: Box::new(EditForm::new(&long_goal(), false)),
-            nested: false,
+            back: Back::Close,
         },
         confirm(&mut app),
     ]
@@ -56,6 +72,7 @@ fn goal_panels_render_in_short_and_narrow_terminals() {
             for panel in panels() {
                 let mut app = App::default();
                 app.goal.goal = Some(long_goal());
+                app.goal.queue = vec![upcoming("q-1"), upcoming("q-2")];
                 app.goal.panel = Some(panel);
                 render(width, height, |frame| app.draw(frame));
             }
@@ -154,7 +171,7 @@ async fn shift_tab_in_the_edit_form_switches_the_field_not_the_policy() {
     };
     assert_eq!(
         form.focus,
-        Focus::Cost,
+        Focus::FreshContext,
         "Shift+Tab wraps back to the last field"
     );
 }

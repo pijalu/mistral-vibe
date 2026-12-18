@@ -640,6 +640,7 @@ def _build_unified_system_instructions(  # noqa: PLR0913 - one input per prompt 
             surface=surface,
             loadable_skills=sorted_skills,
             final_message=config.experimental_enable_final_message_guidance,
+            goal_hints=config.goals.hints,
         )
         text = (
             with_shell_guidance(
@@ -675,6 +676,7 @@ def _build_unified_system_instructions(  # noqa: PLR0913 - one input per prompt 
             surface,
             sorted_skills,
             config.experimental_enable_final_message_guidance,
+            config.goals.hints,
             background_processes,
             command_environment,
             apply_shell_guidance,
@@ -2379,6 +2381,7 @@ class HarnessProcess:
 
         # Import the provider service after loading the bundled Harness package.
         from vibe.app_server._context_breakdown import ModelRequestLog
+        from vibe.app_server._goal_policy import GoalToolPolicy
         from vibe.app_server._mcp_paths import mcp_descriptor_cache_root
         from vibe.app_server._plugins import (
             plugin_agent_names,
@@ -3064,6 +3067,7 @@ class HarnessProcess:
                     self._session_api_key_policy(entrypoint),
                     connectors_capable=caps.connectors,
                 ),
+                goal_hints=config.goals.hints,
             )
 
         def derive_config(  # noqa: PLR0914, PLR0915 - one cohesive config derivation
@@ -3251,7 +3255,7 @@ class HarnessProcess:
                 if settings.smart_approve_in_app_server is None
                 else settings.smart_approve_in_app_server
             )
-            tool_policy = (
+            smart_policy = (
                 local_tool_policy(
                     routes=classifier_routes,
                     sessions=smart_approve_sessions,
@@ -3263,6 +3267,23 @@ class HarnessProcess:
                     budget=lambda: completion_budget.budget,
                 )
                 if smart_approve and smart_approve_in_app_server
+                else None
+            )
+            # Goal tools run in "classify" mode and are decided per call by
+            # the deterministic rules in _goal_policy (ADR 0030); non-goal
+            # calls delegate to Smart Approve's policy when one is bound.
+            # Not bound when Smart Approve classifies in the runtime: a bound
+            # policy replaces the runtime's own classifier for EVERY
+            # classify-mode call (_local_actions._classify_gate), which would
+            # hijack smart approve for all tools. There, direct-path goal
+            # calls run through the runtime's classifier instead of the
+            # deterministic rules (still gated, where they ran ungated
+            # before); the Session API path applies the rules in every
+            # configuration, and the controller keeps its fail-closed
+            # backstop for user-only operations.
+            tool_policy = (
+                GoalToolPolicy(smart_policy, goals_config=lambda: config.goals)
+                if not smart_approve or smart_approve_in_app_server
                 else None
             )
             app_server_tool_groups: tuple[RustToolGroupDefinition, ...] = (

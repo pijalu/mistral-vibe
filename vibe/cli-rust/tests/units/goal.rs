@@ -126,6 +126,60 @@ fn another_sessions_patch_is_ignored() {
     assert_eq!(goal::status(&app), None);
 }
 
+fn queued_json(id: &str, objective: &str) -> serde_json::Value {
+    json!({"id": id, "objective": objective, "createdAtMs": 1, "updatedAtMs": 2})
+}
+
+fn queue_pushed(app: &mut App, session_id: &str, value: serde_json::Value) -> bool {
+    goal::track_queue_patch(
+        app,
+        &json!({"sessionId": session_id, "patch": [{"op": "replace", "path": "/goalQueue", "value": value}]}),
+    )
+}
+
+#[test]
+fn a_pushed_queue_replaces_the_cache_whole() {
+    let mut app = App::default();
+    app.session.session_id = Some("s".into());
+    assert!(queue_pushed(
+        &mut app,
+        "s",
+        json!([queued_json("g1", "Write the docs")])
+    ));
+    assert_eq!(app.goal.queue.len(), 1);
+    assert_eq!(app.goal.queue[0].objective, "Write the docs");
+    // A later push replaces, not appends; an empty push clears.
+    assert!(queue_pushed(&mut app, "s", json!([])));
+    assert!(app.goal.queue.is_empty());
+}
+
+#[test]
+fn a_foreign_sessions_queue_push_is_ignored() {
+    let mut app = App::default();
+    app.session.session_id = Some("mine".into());
+    assert!(!queue_pushed(
+        &mut app,
+        "s",
+        json!([queued_json("g1", "Write the docs")])
+    ));
+    assert!(app.goal.queue.is_empty());
+}
+
+#[test]
+fn a_malformed_queue_push_is_ignored_but_bad_items_are_skipped() {
+    let mut app = App::default();
+    app.session.session_id = Some("s".into());
+    assert!(!queue_pushed(&mut app, "s", json!("not a list")));
+    assert!(app.goal.queue.is_empty());
+    // One malformed item is skipped, not fatal to the whole payload (ADR 0014).
+    assert!(queue_pushed(
+        &mut app,
+        "s",
+        json!([queued_json("g1", "Write the docs"), {"id": 1}])
+    ));
+    assert_eq!(app.goal.queue.len(), 1);
+}
+
 #[test]
 fn an_active_goal_silences_the_turn_end_and_a_stop_notifies_once() {
     let mut app = App::default();
@@ -244,4 +298,26 @@ fn failures_map_to_notices() {
         notice("invalid_params", "Too long"),
         (Severity::Error, "Too long".into())
     );
+}
+
+#[test]
+fn an_undecodable_goal_patch_keeps_the_previous_goal() {
+    let mut app = App::default();
+    app.session.session_id = Some("s".into());
+    patched(
+        &mut app,
+        json!({"op": "add", "path": "/goal", "value": goal_json("active", None)}),
+    );
+    assert_eq!(goal::status(&app), Some(GoalStatus::Active));
+    // A patch that makes the goal undecodable must not clear it silently.
+    patched(
+        &mut app,
+        json!({"op": "replace", "path": "/goal", "value": {"goalId": 42}}),
+    );
+    assert_eq!(
+        goal::status(&app),
+        Some(GoalStatus::Active),
+        "the previous goal survives an unreadable patch"
+    );
+    assert!(app.overlays.notice.is_some(), "a warning is shown");
 }

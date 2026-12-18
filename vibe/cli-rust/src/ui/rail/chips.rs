@@ -120,14 +120,19 @@ fn prs(app: &App, compact: bool) -> (&'static str, Style, Vec<Span<'static>>) {
     ("●", dot, rest)
 }
 
-/// `▶ goal 4m` while it runs, `‖ goal paused` once it stops, `✓ goal` when done; compact keeps the glyph and a running goal's time.
+/// `▶ goal · starting` before its first turn, `▶ goal 4m` while it runs, `‖ goal paused` once it stops, `✓ goal` when done; compact keeps the glyph and a running goal's time. Pending todos add `· N todos`. A non-empty queue adds the active goal's position `· 1/N` (N = 1 + queued); the chip renders only while an active goal exists (rail.rs gates it), so a queue without one shows no chip.
 fn goal(app: &App, compact: bool) -> (&'static str, Style, Vec<Span<'static>>) {
     let Some(goal) = &app.goal.goal else {
         return ("▶", Style::default(), Vec::new());
     };
     let (glyph, glyph_style) = goal_row::icon(goal.status);
     let active = goal.status == GoalStatus::Active;
+    let starting = crate::goal::starting(app);
     let detail = match goal.status {
+        GoalStatus::Active if starting => match compact {
+            true => "starting".to_owned(),
+            false => "· starting".to_owned(),
+        },
         GoalStatus::Active => format::duration(goal.time_used_seconds),
         GoalStatus::Complete => String::new(),
         _ => format::row_detail(goal),
@@ -137,8 +142,28 @@ fn goal(app: &App, compact: bool) -> (&'static str, Style, Vec<Span<'static>>) {
         rest.push(Span::styled("goal ", theme::muted_style()));
     }
     if active || !compact {
-        let style = if active { fg() } else { theme::muted_style() };
+        let style = if active && !starting {
+            fg()
+        } else {
+            theme::muted_style()
+        };
         rest.push(Span::styled(detail, style));
+    }
+    let pending = goal.todos.iter().filter(|t| t.status != "done").count();
+    if pending > 0 && !compact {
+        let noun = if pending == 1 { "todo" } else { "todos" };
+        rest.push(Span::styled(
+            format!(" · {pending} {noun}"),
+            theme::muted_style(),
+        ));
+    }
+    let queued = crate::goal::queue_count(app);
+    if queued > 0 && !compact {
+        // The active goal is always position 1; N counts it plus the queued goals.
+        rest.push(Span::styled(
+            format!(" · 1/{}", queued + 1),
+            theme::muted_style(),
+        ));
     }
     (glyph, glyph_style, rest)
 }

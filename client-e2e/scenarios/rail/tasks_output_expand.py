@@ -17,7 +17,9 @@ timeline: Timeline = [
     "\r",
     CTRL_F,
     take_snapshot("output"),
-    "\t",
+    CTRL_X,
+    "t",
+    take_snapshot("plan"),
 ]
 
-screen_contains = ("Goal active", "Ctrl+F collapse  Esc close")
+screen_contains = ("Ctrl+F collapse  Esc close", "Todo 1/3")

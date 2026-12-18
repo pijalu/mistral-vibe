@@ -107,10 +107,14 @@ class _FakeGoalHooks:
         # The turn each notice was recorded under, in order.
         self.notice_turns: list[str | None] = []
         self.events: list[tuple[str, dict[str, Any]]] = []
+        self.queue_patches: list[tuple[JsonPatchOperation, ...]] = []
         self.on_notice: Callable[[GoalNotice], Awaitable[None]] | None = None
 
     def publish_goal_patch(self, patch: tuple[JsonPatchOperation, ...]) -> None:
         pass
+
+    def publish_goal_queue_patch(self, patch: tuple[JsonPatchOperation, ...]) -> None:
+        self.queue_patches.append(patch)
 
     def publish_notice(self, message: str) -> None:
         pass
@@ -214,7 +218,11 @@ async def test_a_goal_the_model_pauses_shows_a_paused_notice_after_its_turn(
     await goal.restore()
     await _set_goal(goal, objective="First")
     await goal.turn_started("t-1", TurnOrigin.CONTINUATION)
-    await goal.controller.run_tool("update_goal", {"status": "paused"}, call_id="c-1")
+    await goal.controller.run_tool(
+        "update_goal",
+        {"status": "paused", "reason": "Waiting for user input"},
+        call_id="c-1",
+    )
     before = [notice.detail.event for notice in hooks.notices]
 
     # Do
@@ -331,6 +339,40 @@ async def test_a_goal_completed_then_replaced_in_one_turn_still_shows_complete(
         "First",
         "Second",
     ]
+    assert goal.goal is not None
+    assert goal.goal.objective == "Second"
+
+
+@pytest.mark.asyncio
+async def test_a_promoted_successor_shows_a_promoted_notice(tmp_path: Path) -> None:
+    """*Prepare*: A goal with a queued successor, in a running turn.
+    *Do*: Complete the goal, so the queue promotes the successor.
+    *Assert*: The transcript records the completion, then a "promoted"
+    notice naming the successor -- distinguishable from a user's "Goal set".
+    """
+    # Prepare
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="First")
+    await goal.controller.run_tool("goal", {"objectives": ["Second"]}, call_id="call-1")
+    await goal.turn_started("t-1", TurnOrigin.CONTINUATION)
+
+    # Do
+    await goal.controller.run_tool(
+        "update_goal", {"status": "complete"}, call_id="call-2"
+    )
+    await goal.turn_ended(_turn_end("t-1"))
+
+    # Assert
+    assert [notice.detail.event for notice in hooks.notices] == [
+        "set",
+        "completed",
+        "promoted",
+    ]
+    promoted = hooks.notices[-1]
+    assert promoted.message.startswith("Goal promoted from the queue")
+    assert promoted.detail.objective == "Second"
     assert goal.goal is not None
     assert goal.goal.objective == "Second"
 
@@ -1186,7 +1228,14 @@ async def test_other_model_updates_ignore_the_objective_revision(
 
     # Do
     result = await goal.controller.run_tool(
-        "update_goal", {"status": "blocked"}, call_id="call-1", turn_id="t-1"
+        "update_goal",
+        {
+            "status": "blocked",
+            "reason": "Missing API credentials",
+            "expectation": "User provides valid API key",
+        },
+        call_id="call-1",
+        turn_id="t-1",
     )
 
     # Assert
@@ -1339,6 +1388,28 @@ async def test_an_edit_that_keeps_the_status_records_an_update_event(
 
 
 @pytest.mark.asyncio
+async def test_a_queue_mutation_publishes_the_whole_queue(tmp_path: Path) -> None:
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+
+    await goal.controller.dispatch(
+        "goal/queue/append", {"sessionId": _SESSION_ID, "objective": "Write the docs"}
+    )
+    await goal.controller.dispatch(
+        "goal/queue/append", {"sessionId": _SESSION_ID, "objective": "Fix the parser"}
+    )
+
+    assert len(hooks.queue_patches) == 2
+    first, second = hooks.queue_patches
+    assert first[0].op == "replace"
+    assert first[0].path == "/goalQueue"
+    value = second[0].value
+    assert isinstance(value, list)
+    objectives = [item["objective"] for item in value if isinstance(item, dict)]
+    assert objectives == ["Write the docs", "Fix the parser"]
+
+
+@pytest.mark.asyncio
 async def test_goal_get_and_set_report_the_running_turn_usage(tmp_path: Path) -> None:
     """*Prepare*: A goal with a bound running turn that has spent 500 tokens
     and 2.5 s.
@@ -1368,3 +1439,111 @@ async def test_goal_get_and_set_report_the_running_turn_usage(tmp_path: Path) ->
         assert answer.tokens_used == 500
         assert answer.time_used_seconds == 2
     assert edited.response.goal == goal.live_goal
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_returns_none_when_disabled(tmp_path: Path) -> None:
+    """*Prepare*: An active goal. *Do*: Apply the watchdog with stall_turns=0.
+    *Assert*: No challenge, goal unchanged.
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="Fix the parser")
+
+    challenge = await goal.apply_stall_watchdog(git_status="", stall_turns=0)
+
+    assert challenge is None
+    assert goal.goal is not None
+    assert goal.goal.status is GoalStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_returns_none_when_no_goal(tmp_path: Path) -> None:
+    """*Prepare*: No goal. *Do*: Apply the watchdog.
+    *Assert*: No challenge returned.
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+
+    challenge = await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=5)
+
+    assert challenge is None
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_returns_none_when_goal_not_active(tmp_path: Path) -> None:
+    """*Prepare*: A paused goal. *Do*: Apply the watchdog.
+    *Assert*: No challenge, goal stays paused.
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="Fix the parser", status="paused")
+
+    challenge = await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=5)
+
+    assert challenge is None
+    assert goal.goal is not None
+    assert goal.goal.status is GoalStatus.PAUSED
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_first_turn_no_challenge(tmp_path: Path) -> None:
+    """*Prepare*: An active goal with no prior stall fingerprint.
+    *Do*: Apply the watchdog once.
+    *Assert*: No challenge (first turn establishes the fingerprint).
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="Fix the parser")
+
+    challenge = await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=3)
+
+    assert challenge is None
+    assert goal.goal is not None
+    assert goal.goal.status is GoalStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_detects_stall_after_threshold(tmp_path: Path) -> None:
+    """*Prepare*: An active goal with the same fingerprint repeated.
+    *Do*: Apply the watchdog enough times to exceed the threshold.
+    *Assert*: A challenge is returned on the threshold turn.
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="Fix the parser")
+
+    # First call establishes the fingerprint.
+    await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=2)
+    # Second call with same fingerprint: streak=1, below threshold.
+    challenge = await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=2)
+    # Third call: streak=2, meets threshold — challenge expected.
+    challenge = await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=2)
+
+    assert challenge is not None
+    assert goal.goal is not None
+    assert goal.goal.status is GoalStatus.ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_stall_watchdog_resets_on_progress(tmp_path: Path) -> None:
+    """*Prepare*: An active goal with a stall streak.
+    *Do*: Apply the watchdog with a different git status.
+    *Assert*: No challenge (fingerprint changed, streak reset).
+    """
+    hooks = _FakeGoalHooks()
+    goal = _session_goal(tmp_path, hooks)
+    await goal.restore()
+    await _set_goal(goal, objective="Fix the parser")
+
+    await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=2)
+    await goal.apply_stall_watchdog(git_status="M file.py", stall_turns=2)
+    # Different fingerprint resets the streak.
+    challenge = await goal.apply_stall_watchdog(git_status="M other.py", stall_turns=2)
+
+    assert challenge is None

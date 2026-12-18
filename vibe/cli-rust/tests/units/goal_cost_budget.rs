@@ -202,15 +202,15 @@ fn goal_set_carries_the_cost_budget_only_when_it_changed() {
 }
 
 #[test]
-fn tab_and_shift_tab_cycle_through_the_three_fields() {
+fn tab_and_shift_tab_cycle_through_the_four_fields() {
     let mut form = EditForm::new(&goal(Value::Null, json!(5)), true);
     let mut seen = Vec::new();
     for back in [false, false, false, true, true, true] {
         form.switch_field(back);
         seen.push(form.focus);
     }
-    use Focus::{Cost, Objective, Tokens};
-    assert_eq!(seen, [Tokens, Cost, Objective, Cost, Tokens, Objective]);
+    use Focus::{Cost, FreshContext, Objective, Tokens};
+    assert_eq!(seen, [Tokens, Cost, FreshContext, Cost, Tokens, Objective]);
 }
 
 /// The session's model from a runtime whose models say whether they have prices.
@@ -262,8 +262,8 @@ fn tab_skips_a_disabled_cost_budget_field() {
         form.switch_field(back);
         seen.push(form.focus);
     }
-    use Focus::{Objective, Tokens};
-    assert_eq!(seen, [Tokens, Objective, Tokens, Objective]);
+    use Focus::{FreshContext, Objective, Tokens};
+    assert_eq!(seen, [Tokens, FreshContext, Tokens, Objective]);
     assert_eq!(form.params().unwrap().cost_budget_usd, None);
 }
 
@@ -271,7 +271,8 @@ fn tab_skips_a_disabled_cost_budget_field() {
 fn an_unpriced_model_still_clears_an_existing_cost_budget() {
     let mut form = EditForm::new(&goal(Value::Null, json!(5)), false);
     assert!(!form.cost_budget_disabled);
-    form.switch_field(true);
+    form.switch_field(false);
+    form.switch_field(false);
     assert_eq!(form.focus, Focus::Cost);
     form.cost_budget.text.clear();
     let params = serde_json::to_value(form.params().unwrap()).unwrap();
@@ -326,7 +327,7 @@ fn the_panel_and_the_edit_form_show_the_cost_budget() {
     let form = Box::new(EditForm::new(app.goal.goal.as_ref().unwrap(), true));
     app.goal.panel = Some(Panel::Edit {
         form,
-        nested: false,
+        back: vibe_rs::goal::Back::Close,
     });
     let edit = screen(&mut app);
     assert!(
@@ -343,7 +344,7 @@ fn a_disabled_cost_budget_field_says_why() {
     app.goal.goal = Some(unpriced);
     app.goal.panel = Some(Panel::Edit {
         form,
-        nested: false,
+        back: vibe_rs::goal::Back::Close,
     });
     let edit = screen(&mut app);
     assert!(
@@ -351,5 +352,29 @@ fn a_disabled_cost_budget_field_says_why() {
             && edit.contains("Cost budgets need a model with configured prices.")
             && !edit.contains("No limit (e.g. $5"),
         "{edit}"
+    );
+}
+
+#[test]
+fn the_fresh_context_toggle_sends_only_a_change() {
+    let mut form = EditForm::new(&goal(Value::Null, Value::Null), true);
+    assert!(!form.fresh_context);
+    form.switch_field(true);
+    assert_eq!(
+        form.focus,
+        Focus::FreshContext,
+        "Shift+Tab wraps to the toggle"
+    );
+    form.apply(vibe_rs::chat_input::Action::Insert(' '));
+    assert!(form.fresh_context, "space toggles the field on");
+    let sent = serde_json::to_value(form.params().unwrap()).unwrap();
+    assert_eq!(sent["freshContext"], json!(true));
+
+    form.apply(vibe_rs::chat_input::Action::CursorLeft);
+    assert!(!form.fresh_context);
+    assert_eq!(
+        serde_json::to_value(form.params().unwrap()).unwrap()["freshContext"],
+        Value::Null,
+        "back to the initial value sends nothing"
     );
 }

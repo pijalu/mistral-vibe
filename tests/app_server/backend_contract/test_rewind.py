@@ -1342,7 +1342,10 @@ def _process_starting_goal_model(
                     "index": 1,
                     "function": {
                         "name": "update_goal",
-                        "arguments": json.dumps({"status": "paused"}),
+                        "arguments": json.dumps({
+                            "status": "paused",
+                            "reason": "User requested pause",
+                        }),
                     },
                 },
             ],
@@ -1460,7 +1463,10 @@ async def test_a_summary_anchored_on_a_goal_start_is_refused(
                     "index": 0,
                     "function": {
                         "name": "update_goal",
-                        "arguments": json.dumps({"status": "paused"}),
+                        "arguments": json.dumps({
+                            "status": "paused",
+                            "reason": "User requested pause",
+                        }),
                     },
                 }
             ],
